@@ -1,0 +1,91 @@
+# OTel Collector (클라우드 노드) — 에이전트 · AI Gateway의 트레이스와 메트릭 수집
+#   traces  → 트레이싱 백엔드 (Tempo, X-Ray, Langfuse 등)
+#   metrics → 온프렘 Prometheus remote write receiver (kube-prometheus-stack-values.yaml: enableRemoteWriteReceiver)
+#
+# 클라우드 → 온프렘 Prometheus 경로: ClusterIP Service는 온프렘 Pod IP로 연결되므로 remote pod network가
+# VPC에서 라우팅되어야 한다. 라우팅하지 않는다면 Prometheus를 온프렘 LoadBalancer IP로 노출하고 그 주소를 쓴다.
+# exporter 이름/옵션은 collector-contrib 버전 문서로 확인할 것.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: observability
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: otel-collector
+  namespace: observability
+data:
+  config.yaml: |
+    receivers:
+      otlp:
+        protocols:
+          grpc: {endpoint: 0.0.0.0:4317}
+          http: {endpoint: 0.0.0.0:4318}
+    processors:
+      memory_limiter: {check_interval: 1s, limit_percentage: 80, spike_limit_percentage: 20}
+      batch: {}
+    exporters:
+      prometheusremotewrite:
+        endpoint: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090/api/v1/write
+        resource_to_telemetry_conversion: {enabled: true}
+      otlp/traces:
+        endpoint: <tracing-backend>:4317
+        tls: {insecure: true}
+    service:
+      pipelines:
+        traces:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [otlp/traces]
+        metrics:
+          receivers: [otlp]
+          processors: [memory_limiter, batch]
+          exporters: [prometheusremotewrite]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: otel-collector
+  namespace: observability
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: otel-collector}
+  template:
+    metadata:
+      labels: {app: otel-collector}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: eks.amazonaws.com/compute-type, operator: NotIn, values: ["hybrid"]}
+      containers:
+        - name: otel-collector
+          image: otel/opentelemetry-collector-contrib:<tag>
+          args: ["--config=/etc/otel/config.yaml"]
+          ports:
+            - {name: otlp-grpc, containerPort: 4317}
+            - {name: otlp-http, containerPort: 4318}
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}
+            limits: {memory: 2Gi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/otel}
+      volumes:
+        - name: config
+          configMap: {name: otel-collector}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: otel-collector
+  namespace: observability
+spec:
+  selector: {app: otel-collector}
+  ports:
+    - {name: otlp-grpc, port: 4317, targetPort: 4317}
+    - {name: otlp-http, port: 4318, targetPort: 4318}

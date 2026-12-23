@@ -1,4 +1,32 @@
-# eks-hybrid-gpu
+# eks-agentic-factory
+
+## Overview
+
+**eks-agentic-factory** is a reference design for running a **GPU training, inference, and agentic AI cluster** on Amazon EKS,
+where all GPUs live **on-premises** and are attached to the cluster as **EKS Hybrid Nodes**. The cloud side (VPC nodes)
+hosts the control-plane add-ons and the elastic, user-facing agent tier; the on-premises side hosts GPU and CPU node groups
+for training, serving, RL rollouts, and evaluation.
+
+Key design points:
+
+- **On-prem node groups without managed node groups** — each pool (`gpu-train`, `gpu-serve`, `cpu-system`, `cpu-batch`) is defined by a
+  `nodeadm` NodeConfig template that applies labels and taints at registration time.
+- **Slurm-like team resource management with Kueue** — per-team ClusterQueues in a cohort with borrowing/lending limits,
+  workload priority classes, preemption, and fair sharing. Serving GPUs live in a separate queue that training cannot borrow from.
+- **Real gang scheduling with Volcano** — a job's pods are bound only when all of them fit at once, with rack/block placement via
+  HyperNode topology. Kueue handles quota and preemption; Volcano handles placement — overlapping features are disabled on each side.
+- **Training** — JobSet by default, with Kubeflow Trainer v2 and KubeRay (for RL/RLHF) as options.
+- **Inference** — vLLM on LeaderWorkerSet for multi-node serving, Gateway API Inference Extension / llm-d for KV-cache-aware routing,
+  KEDA autoscaling within the serving quota.
+- **Agentic AI** — an AI gateway (LiteLLM) with per-team token quotas in the cloud, agent runtimes and tool sandboxes (gVisor/Kata via
+  RuntimeClass), on-prem sandbox pools for RL rollouts, and massively parallel evaluation jobs.
+- **Observability** — Prometheus and Grafana on on-prem CPU nodes (DCGM, Kueue, Volcano, vLLM metrics, alerts, a GPU dashboard),
+  plus an OTel Collector for agent traces.
+
+> **Status**: design stage. Manifests and scripts are syntax-validated only; end-to-end testing on a real EKS + on-prem environment
+> is planned separately — see [docs/90-verification-plan.md](docs/90-verification-plan.md). Documentation below is in Korean.
+
+---
 
 EKS 하이브리드 노드로 연결된 온프렘 GPU/CPU 노드 위에 **GPU 훈련 · 인퍼런스 · 에이전틱 AI 클러스터**를 구성하는 레포.
 하이브리드 노드 설치는 완료된 것으로 가정한다.
@@ -167,6 +195,7 @@ sequenceDiagram
 | [10. 훈련](docs/10-training.md) | Kueue 팀 쿼터 + Volcano gang, JobSet / Kubeflow Trainer / KubeRay |
 | [20. 인퍼런스](docs/20-inference.md) | vLLM + LeaderWorkerSet + Inference Gateway(llm-d), 서빙 GPU 분리, 오토스케일, 모델 배포 |
 | [30. 에이전틱 AI](docs/30-agentic-ai.md) | 에이전트 실행 환경, AI Gateway 토큰 쿼터, 에이전트 RL, 평가 벤치마크, 샌드박스 격리 |
+| [90. 남은 작업과 검증 계획](docs/90-verification-plan.md) | 채워야 할 값, 버전 확인 항목, 단계별 실환경 테스트 계획, 알려진 리스크, 아직 다루지 않은 것 |
 
 ## 1. 워크로드 프레임워크 구성
 
@@ -205,7 +234,9 @@ sequenceDiagram
 | `manifests/kubeflow-trainer/` | Kubeflow Trainer v2 ClusterTrainingRuntime + TrainJob 예제 |
 | `manifests/kuberay/rayjob.yaml` | KubeRay RayJob 예제 (RL/RLHF 등 Ray 기반 학습) |
 | `manifests/inference/` | vLLM on LWS, Inference Gateway(Gateway · HTTPRoute · InferencePool), KEDA 오토스케일 |
-| `manifests/agentic/` | RuntimeClass(gVisor/Kata), AI Gateway(LiteLLM), 에이전트 런타임 골격, RL 샌드박스 풀, 평가 벤치마크 Job, 샌드박스 NetworkPolicy |
+| `manifests/agentic/` | RuntimeClass(gVisor/Kata), 클라우드 샌드박스 Karpenter NodePool, AI Gateway(LiteLLM), 에이전트 런타임 골격, RL 샌드박스 풀, 평가 벤치마크 Job, 샌드박스 NetworkPolicy |
+| `manifests/observability/otel-collector.yaml` | 에이전트 · AI Gateway 트레이스/메트릭 수집 (클라우드) |
+| `manifests/storage/pvcs.yaml` | 체크포인트 · 평가 결과 · 모델 가중치 PVC |
 | `manifests/monitoring/` | kube-prometheus-stack values(온프렘 CPU 노드 배치), DCGM exporter, Kueue/Volcano/vLLM 수집, 알림 규칙, Grafana GPU 대시보드 |
 
 ## 2. 매뉴얼
@@ -216,3 +247,5 @@ sequenceDiagram
 | [manual/volcano](manual/volcano/README.md) | gang 배치, PodGroup, HyperNode 토폴로지, Queue 설계, 운영 명령, 트러블슈팅, 모니터링 |
 | [manual/kubeflow-trainer](manual/kubeflow-trainer/README.md) | JobSet/Training Operator/Trainer 관계, 쓰는 이유, JobSet과 비교, 설치, TrainJob 사용법 |
 | [manual/kuberay](manual/kuberay/README.md) | Ray/KubeRay 개념, JobSet·Trainer·Ray 비교, Kueue+Volcano 연동, 트러블슈팅 |
+| [manual/inference](manual/inference/README.md) | vLLM · LWS · Inference Gateway · KEDA 설치, 배포/업데이트, 운영 명령, 트러블슈팅 |
+| [manual/agentic](manual/agentic/README.md) | AI Gateway 팀/키 관리, 샌드박스 런타임 확인, 평가 벤치마크 운영, 트러블슈팅 |

@@ -114,6 +114,8 @@ curl http://<onprem-inference-gateway-ip>/v1/models
 
 ## 검증 필요 (설계 단계)
 
+전체 검증 계획과 테스트 순서는 [90. 남은 작업과 검증 계획](90-verification-plan.md) 참고.
+
 - LWS + Kueue integration 동작 (그룹 단위 admit), 설치 버전의 API 그룹
 - InferencePool API 버전과 helm chart values 키, Gateway 구현체별 cpu-system 배치 방법
 - vLLM 멀티 노드(Ray 백엔드) 기동 스크립트와 이미지 태그

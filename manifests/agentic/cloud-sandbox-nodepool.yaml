@@ -1,0 +1,75 @@
+# 클라우드 도구 샌드박스 노드 그룹 (Karpenter) — RuntimeClass gvisor-cloud 가 이 노드로 간다
+# 에이전트 런타임이 생성한 코드를 gVisor로 격리 실행. 요청량에 따라 노드를 자동 증감.
+#
+# 버전 확인 필요: Karpenter API(v1), AL2023 노드의 containerd 버전(2.x는 플러그인 경로 다름),
+#                gVisor 설치 URL/아키텍처. Kata는 베어메탈(.metal) 인스턴스가 필요하므로 여기서는 gVisor만.
+---
+apiVersion: karpenter.sh/v1
+kind: NodePool
+metadata:
+  name: cloud-sandbox
+spec:
+  template:
+    metadata:
+      labels:
+        node.example.com/pool: cloud-sandbox
+    spec:
+      nodeClassRef:
+        group: karpenter.k8s.aws
+        kind: EC2NodeClass
+        name: cloud-sandbox
+      taints:
+        - {key: dedicated, value: sandbox, effect: NoSchedule}
+      requirements:
+        - {key: kubernetes.io/arch, operator: In, values: ["amd64"]}
+        - {key: karpenter.k8s.aws/instance-category, operator: In, values: ["c", "m"]}
+        - {key: karpenter.sh/capacity-type, operator: In, values: ["spot", "on-demand"]}
+      expireAfter: 168h
+  limits:
+    cpu: "512"
+  disruption:
+    consolidationPolicy: WhenEmptyOrUnderutilized
+    consolidateAfter: 5m
+---
+apiVersion: karpenter.k8s.aws/v1
+kind: EC2NodeClass
+metadata:
+  name: cloud-sandbox
+spec:
+  role: <karpenter-node-role>
+  amiSelectorTerms:
+    - alias: al2023@latest
+  subnetSelectorTerms:
+    - tags: {karpenter.sh/discovery: <cluster-name>}
+  securityGroupSelectorTerms:
+    - tags: {karpenter.sh/discovery: <cluster-name>}
+  metadataOptions:
+    httpTokens: required
+    httpPutResponseHopLimit: 1        # 샌드박스 Pod에서 인스턴스 메타데이터(IMDS) 접근 차단
+  userData: |
+    MIME-Version: 1.0
+    Content-Type: multipart/mixed; boundary="BOUNDARY"
+
+    --BOUNDARY
+    Content-Type: text/x-shellscript; charset="us-ascii"
+
+    #!/bin/bash
+    set -euo pipefail
+    ARCH=$(uname -m)
+    URL=https://storage.googleapis.com/gvisor/releases/release/latest/${ARCH}
+    curl -fsSLo /usr/local/bin/runsc ${URL}/runsc
+    curl -fsSLo /usr/local/bin/containerd-shim-runsc-v1 ${URL}/containerd-shim-runsc-v1
+    chmod 755 /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1
+
+    --BOUNDARY
+    Content-Type: application/node.eks.aws
+
+    apiVersion: node.eks.aws/v1alpha1
+    kind: NodeConfig
+    spec:
+      containerd:
+        config: |
+          [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]
+            runtime_type = "io.containerd.runsc.v1"
+
+    --BOUNDARY--

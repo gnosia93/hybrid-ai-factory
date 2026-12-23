@@ -1,0 +1,65 @@
+# 매니페스트들이 참조하는 공유 스토리지 PVC
+# 온프렘 공유 파일시스템(NFS, Lustre, Weka, GPFS 등)의 RWX StorageClass를 사용한다.
+# PVC는 네임스페이스 단위이므로 팀/네임스페이스마다 만든다.
+#
+# | PVC                  | 네임스페이스       | 사용처                                                    |
+# |----------------------|--------------------|-----------------------------------------------------------|
+# | training-checkpoints | team-a, team-b     | JobSet / TrainJob / RayJob 체크포인트 (/checkpoints)      |
+# | eval-results         | team-a, team-b     | 평가 벤치마크 결과 (/results)                             |
+# | model-weights        | inference          | vLLM 서빙 모델 가중치 (/models, 읽기 전용 마운트)          |
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: training-checkpoints
+  namespace: team-a
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: <onprem-rwx-storage-class>
+  resources:
+    requests: {storage: 20Ti}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: training-checkpoints
+  namespace: team-b
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: <onprem-rwx-storage-class>
+  resources:
+    requests: {storage: 20Ti}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: eval-results
+  namespace: team-a
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: <onprem-rwx-storage-class>
+  resources:
+    requests: {storage: 1Ti}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: eval-results
+  namespace: team-b
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: <onprem-rwx-storage-class>
+  resources:
+    requests: {storage: 1Ti}
+---
+# 모델 가중치: 훈련 체크포인트를 변환해 버전별 디렉토리로 배치 (예: /models/llm-large/v3)
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: model-weights
+  namespace: inference
+spec:
+  accessModes: ["ReadWriteMany"]
+  storageClassName: <onprem-rwx-storage-class>
+  resources:
+    requests: {storage: 10Ti}

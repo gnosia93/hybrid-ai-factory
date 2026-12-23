@@ -110,6 +110,8 @@ flowchart LR
 
 ## 검증 필요 (설계 단계)
 
+전체 검증 계획과 테스트 순서는 [90. 남은 작업과 검증 계획](90-verification-plan.md) 참고.
+
 - 클라우드 `cloud-sandbox` NodePool에 runsc 설치 방법 (AMI/userData), Kata 사용 시 metal 인스턴스
 - 온프렘 `cpu-batch`의 gVisor/Kata 설치와 containerd handler 이름
 - LiteLLM 버전별 설정 키, Postgres 연결, 팀/키 API

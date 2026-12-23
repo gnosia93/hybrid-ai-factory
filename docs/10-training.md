@@ -111,6 +111,8 @@ kubectl -n team-a get pods -o wide               # 모두 온프렘, 같은 rack
 
 ## 반드시 검증할 것 (실환경 테스트 전 미검증)
 
+전체 검증 계획과 테스트 순서는 [90. 남은 작업과 검증 계획](90-verification-plan.md) 참고.
+
 - JobSet 재시작(failurePolicy)이나 Kueue evict 후 재admit 시 PodGroup이 다시 gang으로 동작하는지 (PodGroup 상태가 Completed로 남지 않는지)
 - 설치된 Kueue/Volcano 버전의 API 버전과 필드명 (`cohort` vs `cohortName`, HyperNode selector 종류, `networkTopology` 필드)
 - 노드 1대 장애 상태에서 32 GPU 잡 제출 → Volcano 대기 → 15분 후 Kueue evict → 다른 팀 잡이 쿼터를 쓰는지

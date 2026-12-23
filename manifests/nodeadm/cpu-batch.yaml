@@ -23,6 +23,14 @@ spec:
     #   trustAnchorArn: <arn>
     #   profileArn: <cpu-batch-profile-arn>
     #   roleArn: <cpu-batch-role-arn>
+  # gVisor(runsc) / Kata 런타임을 containerd에 등록 (바이너리는 OS 이미지 빌드 또는 프로비저닝 단계에서 설치)
+  # containerd 2.x는 플러그인 경로가 "io.containerd.cri.v1.runtime"으로 바뀌므로 노드의 containerd 버전에 맞출 것
+  containerd:
+    config: |
+      [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.runsc]
+        runtime_type = "io.containerd.runsc.v1"
+      [plugins."io.containerd.grpc.v1.cri".containerd.runtimes.kata]
+        runtime_type = "io.containerd.kata.v2"
   kubelet:
     flags:
       - --node-labels=node.example.com/pool=cpu-batch
