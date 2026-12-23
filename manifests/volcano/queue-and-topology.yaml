@@ -1,0 +1,54 @@
+# Volcano Queue: 팀 구분 없이 하나만 둔다. 팀 쿼터는 Kueue가 이미 계산했으므로
+# 여기서 capability를 걸면 이중 쿼터가 되어 Kueue가 admit한 잡이 Volcano에서 막힐 수 있다.
+apiVersion: scheduling.volcano.sh/v1beta1
+kind: Queue
+metadata:
+  name: onprem-gpu
+spec:
+  weight: 1
+  reclaimable: false
+---
+# HyperNode: 온프렘 네트워크 토폴로지 (tier 1 = rack, tier 2 = block)
+# 노드 라벨은 GPU 노드 그룹 NodeConfig(manifests/nodeadm/gpu-*.yaml) 또는 scripts/label-onprem-node.sh로 부여.
+# selector 종류(exactMatch / regexMatch / labelMatch)는 설치된 Volcano 버전 문서로 확인할 것.
+apiVersion: topology.volcano.sh/v1alpha1
+kind: HyperNode
+metadata:
+  name: rack-01
+spec:
+  tier: 1
+  members:
+    - type: Node
+      selector:
+        labelMatch:
+          matchLabels:
+            topology.example.com/rack: rack-01
+---
+apiVersion: topology.volcano.sh/v1alpha1
+kind: HyperNode
+metadata:
+  name: rack-02
+spec:
+  tier: 1
+  members:
+    - type: Node
+      selector:
+        labelMatch:
+          matchLabels:
+            topology.example.com/rack: rack-02
+---
+apiVersion: topology.volcano.sh/v1alpha1
+kind: HyperNode
+metadata:
+  name: block-a
+spec:
+  tier: 2
+  members:
+    - type: HyperNode
+      selector:
+        exactMatch:
+          name: rack-01
+    - type: HyperNode
+      selector:
+        exactMatch:
+          name: rack-02

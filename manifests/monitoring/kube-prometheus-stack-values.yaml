@@ -1,0 +1,85 @@
+# kube-prometheus-stack helm values
+#   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts
+#   helm install monitoring prometheus-community/kube-prometheus-stack \
+#     -n monitoring --create-namespace -f manifests/monitoring/kube-prometheus-stack-values.yaml
+#
+# 배치
+#   - Prometheus, Grafana, Alertmanager → 온프렘 cpu-system 노드 그룹 (메트릭 대부분이 온프렘 GPU 노드에서 나오므로 DX를 건너지 않음)
+#   - prometheus-operator → 클라우드 노드 (admission webhook을 EKS 컨트롤 플레인이 호출)
+#   - node-exporter → 모든 노드 (GPU taint 허용)
+# 키 이름은 차트 버전마다 다를 수 있으므로 `helm show values prometheus-community/kube-prometheus-stack`로 확인할 것.
+
+prometheusOperator:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: eks.amazonaws.com/compute-type
+                operator: NotIn
+                values: ["hybrid"]
+
+prometheus:
+  prometheusSpec:
+    nodeSelector:
+      node.example.com/pool: cpu-system
+    tolerations:
+      - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+    retention: 30d
+    # 모든 네임스페이스의 ServiceMonitor/PodMonitor/PrometheusRule을 helm release 라벨 없이도 수집
+    serviceMonitorSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: <onprem-storage-class>
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 500Gi
+    # (선택) 장기 보관 / 중앙 집계: Amazon Managed Service for Prometheus로 remote write
+    # remoteWrite:
+    #   - url: https://aps-workspaces.<region>.amazonaws.com/workspaces/<ws-id>/api/v1/remote_write
+    #     sigv4:
+    #       region: <region>
+    # (선택) OTel Collector가 에이전트 메트릭을 remote write로 밀어넣을 수 있게
+    enableRemoteWriteReceiver: true
+
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector:
+      node.example.com/pool: cpu-system
+    tolerations:
+      - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+
+grafana:
+  nodeSelector:
+    node.example.com/pool: cpu-system
+  tolerations:
+    - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+  persistence:
+    enabled: true
+    storageClassName: <onprem-storage-class>
+    size: 20Gi
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard        # 이 라벨이 붙은 ConfigMap을 대시보드로 자동 로드
+      searchNamespace: ALL
+  # 공개 대시보드 ID (Grafana.com) — 필요 시 함께 로드
+  # dashboardProviders / dashboards 로 NVIDIA DCGM Exporter Dashboard(12239) 등 추가 가능
+
+kube-state-metrics:
+  affinity:
+    nodeAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        nodeSelectorTerms:
+          - matchExpressions:
+              - key: eks.amazonaws.com/compute-type
+                operator: NotIn
+                values: ["hybrid"]
+
+prometheus-node-exporter:
+  tolerations:
+    - operator: Exists               # 온프렘 GPU 노드 taint 포함 모든 노드에 배치

@@ -1,0 +1,14 @@
+# NVIDIA GPU Operator helm values 중 DCGM exporter 부분
+# GPU Operator를 이미 설치했다면 helm upgrade 시 이 값을 병합한다.
+#   helm upgrade gpu-operator nvidia/gpu-operator -n gpu-operator --reuse-values \
+#     -f manifests/monitoring/gpu-operator-dcgm-values.yaml
+dcgmExporter:
+  enabled: true
+  serviceMonitor:
+    enabled: true          # kube-prometheus-stack가 자동 수집
+    interval: 15s
+    honorLabels: true      # DCGM이 붙이는 pod/namespace/container 라벨 유지
+  # 프로파일링 메트릭(DCGM_FI_PROF_*: tensor core 활성도, NVLink 대역폭 등)을 수집하려면
+  # 메트릭 목록 ConfigMap을 지정한다 (기본 목록에 일부만 포함됨).
+  # config:
+  #   name: dcgm-metrics

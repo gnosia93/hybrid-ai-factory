@@ -1,0 +1,90 @@
+# 멀티 노드 PyTorch 학습: Kueue(팀 쿼터/우선순위) + Volcano(gang 배치)
+# 노드 4대 x GPU 8장 = 32 GPU
+#
+# 제출은 kubectl apply가 아니라 scripts/submit-training.sh로 할 것.
+# (JobSet 생성 후 같은 이름의 Volcano PodGroup을 ownerReference와 함께 만들어 준다)
+#
+# 흐름
+#  1. JobSet 생성 → Kueue가 suspend 상태로 붙잡음 (team-a ClusterQueue 대기열)
+#  2. 팀 쿼터(+빌릴 수 있는 GPU)가 32장 확보되면 Kueue가 admit → nodeSelector/toleration 주입 후 Pod 생성
+#  3. Pod는 schedulerName: volcano → PodGroup(minMember=4)이 전부 배치 가능할 때만 Volcano가 한 번에 bind
+#  4. 15분 안에 전부 Ready가 안 되면 Kueue가 evict → 쿼터 반환 → requeue
+apiVersion: jobset.x-k8s.io/v1alpha2
+kind: JobSet
+metadata:
+  name: llm-train
+  namespace: team-a
+  labels:
+    kueue.x-k8s.io/queue-name: training           # 팀 LocalQueue
+    kueue.x-k8s.io/priority-class: production     # Kueue WorkloadPriorityClass
+  annotations:
+    # submit-training.sh가 PodGroup을 만들 때 사용
+    gang.example.com/volcano-queue: onprem-gpu
+    gang.example.com/network-topology-highest-tier: "1"   # 1 = 같은 rack 안, 2 = 같은 block 안
+spec:
+  # Pod 하나라도 실패하면 JobSet 전체 재시작 → 학습 코드는 체크포인트에서 재개해야 함
+  failurePolicy:
+    maxRestarts: 3
+  network:
+    enableDNSHostnames: true   # <jobset>-<rjob>-<jobIdx>-<podIdx>.<jobset>
+  replicatedJobs:
+    - name: worker
+      replicas: 1
+      template:
+        spec:
+          parallelism: 4
+          completions: 4
+          completionMode: Indexed   # JOB_COMPLETION_INDEX = node rank
+          backoffLimit: 0
+          template:
+            metadata:
+              annotations:
+                scheduling.k8s.io/group-name: llm-train   # = JobSet 이름 = PodGroup 이름
+            spec:
+              schedulerName: volcano
+              restartPolicy: Never
+              # RDMA(IB/RoCE)를 SR-IOV 없이 쓰려면 hostNetwork를 켜고 NCCL_SOCKET_IFNAME/NCCL_IB_HCA 지정
+              # hostNetwork: true
+              # dnsPolicy: ClusterFirstWithHostNet
+              containers:
+                - name: trainer
+                  image: nvcr.io/nvidia/pytorch:<tag>-py3   # 실제 학습 이미지로 교체
+                  command: ["bash", "-c"]
+                  args:
+                    - |
+                      torchrun \
+                        --nnodes=${NNODES} \
+                        --nproc_per_node=${GPUS_PER_NODE} \
+                        --node_rank=${JOB_COMPLETION_INDEX} \
+                        --master_addr=llm-train-worker-0-0.llm-train \
+                        --master_port=29500 \
+                        train.py --checkpoint-dir=/checkpoints
+                  env:
+                    - name: NNODES
+                      value: "4"
+                    - name: GPUS_PER_NODE
+                      value: "8"
+                    - name: NCCL_DEBUG
+                      value: INFO
+                  ports:
+                    - containerPort: 29500
+                  resources:
+                    requests:
+                      cpu: "40"
+                      memory: 320Gi
+                      nvidia.com/gpu: 8
+                    limits:
+                      nvidia.com/gpu: 8
+                  volumeMounts:
+                    - name: dshm
+                      mountPath: /dev/shm
+                    - name: checkpoints
+                      mountPath: /checkpoints
+              volumes:
+                - name: dshm
+                  emptyDir:
+                    medium: Memory
+                    sizeLimit: 64Gi
+                - name: checkpoints   # 온프렘 공유 스토리지(NFS/Lustre 등) PVC
+                  persistentVolumeClaim:
+                    claimName: training-checkpoints

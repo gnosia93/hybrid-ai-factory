@@ -1,0 +1,27 @@
+# 온프렘 노드 그룹: cpu-system
+# CPU 시스템 풀 — Prometheus/Grafana, Inference Gateway(llm-d 스케줄러), 데이터 전처리
+#
+# EKS 하이브리드 노드에는 관리형 노드 그룹이 없으므로, 그룹마다 이 NodeConfig 템플릿을 두고
+# 노드 등록 시 사용한다:  sudo nodeadm init -c file://cpu-system.yaml
+#   - --node-labels   : 등록 즉시 그룹 라벨 부여 (kubernetes.io / k8s.io 접두사는 kubelet이 붙일 수 없음)
+#   - --register-with-taints : 다른 워크로드가 이 그룹에 들어오지 못하게 함
+#   - 자격 증명은 그룹별 SSM 하이브리드 활성화(또는 IAM Roles Anywhere 프로필)를 쓰면 그룹 단위로 권한/노드 수를 관리할 수 있다
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  cluster:
+    name: <cluster-name>
+    region: <region>
+  hybrid:
+    ssm:
+      activationCode: <cpu-system-activation-code>
+      activationId: <cpu-system-activation-id>
+    # iamRolesAnywhere:
+    #   nodeName: <node-name>
+    #   trustAnchorArn: <arn>
+    #   profileArn: <cpu-system-profile-arn>
+    #   roleArn: <cpu-system-role-arn>
+  kubelet:
+    flags:
+      - --node-labels=node.example.com/pool=cpu-system
+      - --register-with-taints=dedicated=system:NoSchedule

@@ -1,0 +1,60 @@
+# Kubeflow Trainer v2 — 플랫폼팀이 관리하는 학습 런타임
+# 사용자는 TrainJob에서 runtimeRef로 이 런타임을 참조하고 노드 수/이미지/스크립트만 지정한다.
+#
+# 필드명은 Trainer 버전마다 다르다. 적용 전 확인:
+#   kubectl explain clustertrainingruntime.spec --recursive
+# 특히 podGroupPolicy.volcano 지원 여부와 필드 구조는 반드시 확인할 것.
+# (지원하지 않는 버전이면 Volcano gang은 JobSet 직접 방식(manifests/training)을 유지)
+apiVersion: trainer.kubeflow.org/v1alpha1
+kind: ClusterTrainingRuntime
+metadata:
+  name: torch-onprem-gpu
+  labels:
+    trainer.kubeflow.org/framework: torch
+spec:
+  mlPolicy:
+    numNodes: 1                 # 기본값. TrainJob의 trainer.numNodes로 덮어씀
+    torch:
+      numProcPerNode: auto      # 노드당 GPU 수만큼 프로세스
+  # Volcano PodGroup 자동 생성 (minMember = numNodes). submit-training.sh가 필요 없어짐
+  podGroupPolicy:
+    volcano:
+      networkTopology:
+        mode: hard
+        highestTierAllowed: 1   # 같은 rack
+  template:                     # 내부적으로 생성될 JobSet 템플릿
+    spec:
+      replicatedJobs:
+        - name: node            # Trainer 규약 이름 (torch 플러그인이 이 job/container를 찾음)
+          template:
+            metadata:
+              labels:
+                trainer.kubeflow.org/trainjob-ancestor-step: trainer
+            spec:
+              template:
+                spec:
+                  # 온프렘 GPU 노드 배치는 Kueue ResourceFlavor가 nodeSelector/toleration을 주입
+                  containers:
+                    - name: node
+                      image: nvcr.io/nvidia/pytorch:<tag>-py3
+                      # 플랫폼팀이 고정하는 NCCL/IB 설정
+                      env:
+                        - name: NCCL_DEBUG
+                          value: INFO
+                        # - name: NCCL_SOCKET_IFNAME
+                        #   value: "ens1f0"
+                        # - name: NCCL_IB_HCA
+                        #   value: "mlx5"
+                      volumeMounts:
+                        - name: dshm
+                          mountPath: /dev/shm
+                        - name: checkpoints
+                          mountPath: /checkpoints
+                  volumes:
+                    - name: dshm
+                      emptyDir:
+                        medium: Memory
+                        sizeLimit: 64Gi
+                    - name: checkpoints
+                      persistentVolumeClaim:
+                        claimName: training-checkpoints

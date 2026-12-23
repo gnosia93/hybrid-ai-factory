@@ -1,0 +1,67 @@
+# GPU 클러스터 알림 규칙
+# 메트릭 이름은 DCGM exporter / Kueue / vLLM 버전에 따라 다를 수 있으므로 Prometheus에서 먼저 조회해 볼 것.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: gpu-cluster
+  namespace: monitoring
+spec:
+  groups:
+    - name: gpu-health
+      rules:
+        - alert: GPUXidError
+          expr: DCGM_FI_DEV_XID_ERRORS > 0
+          for: 1m
+          labels: {severity: critical}
+          annotations:
+            summary: "XID {{ $value }} on {{ $labels.Hostname }} GPU {{ $labels.gpu }}"
+            description: "GPU 하드웨어/드라이버 오류. NVSentinel 격리 여부 확인, 해당 노드 잡은 체크포인트에서 재시작 필요."
+        - alert: GPUHighTemperature
+          expr: DCGM_FI_DEV_GPU_TEMP > 85
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "GPU 온도 {{ $value }}°C on {{ $labels.Hostname }} GPU {{ $labels.gpu }}"
+        - alert: GPUExporterDown
+          expr: up{job=~".*dcgm.*"} == 0
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "DCGM exporter 수집 실패 {{ $labels.instance }}"
+    - name: gpu-efficiency
+      rules:
+        - alert: GPUAllocatedButIdle
+          expr: avg by (namespace, pod) (DCGM_FI_DEV_GPU_UTIL{pod!=""}) < 5
+          for: 30m
+          labels: {severity: info}
+          annotations:
+            summary: "{{ $labels.namespace }}/{{ $labels.pod }} GPU 할당 후 30분간 사용률 5% 미만"
+            description: "멈춘 학습, 대기 중인 디버그 Pod 등 GPU 낭비 의심."
+    - name: team-quota
+      rules:
+        - alert: KueueWorkloadsPendingLong
+          expr: sum by (cluster_queue) (kueue_pending_workloads{status="active"}) > 0
+          for: 2h
+          labels: {severity: info}
+          annotations:
+            summary: "{{ $labels.cluster_queue }} 팀 잡이 2시간 넘게 대기 중"
+        - alert: KueueFrequentEvictions
+          expr: sum by (cluster_queue, reason) (increase(kueue_evicted_workloads_total[1h])) > 3
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.cluster_queue }} 1시간에 evict {{ $value }}회 ({{ $labels.reason }})"
+            description: "PodsReadyTimeout이면 쿼터 합계와 실제 GPU 용량, Volcano gang 미충족 확인."
+    - name: inference
+      rules:
+        - alert: VLLMQueueBacklog
+          expr: sum by (model_name) (vllm:num_requests_waiting) > 20
+          for: 5m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.model_name }} 대기 요청 {{ $value }}개 — 서빙 replica 증설 검토"
+        - alert: VLLMHighTTFT
+          expr: histogram_quantile(0.95, sum by (le, model_name) (rate(vllm:time_to_first_token_seconds_bucket[5m]))) > 2
+          for: 10m
+          labels: {severity: warning}
+          annotations:
+            summary: "{{ $labels.model_name }} TTFT p95 {{ $value }}s"

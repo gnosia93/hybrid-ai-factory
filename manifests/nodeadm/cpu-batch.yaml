@@ -1,0 +1,29 @@
+# 온프렘 노드 그룹: cpu-batch
+# CPU 배치/샌드박스 풀 — RL 롤아웃·평가 샌드박스(gVisor/Kata), Ray head, CPU 배치 잡
+#
+# EKS 하이브리드 노드에는 관리형 노드 그룹이 없으므로, 그룹마다 이 NodeConfig 템플릿을 두고
+# 노드 등록 시 사용한다:  sudo nodeadm init -c file://cpu-batch.yaml
+#   - --node-labels   : 등록 즉시 그룹 라벨 부여 (kubernetes.io / k8s.io 접두사는 kubelet이 붙일 수 없음)
+#   - --register-with-taints : 다른 워크로드가 이 그룹에 들어오지 못하게 함
+#   - 자격 증명은 그룹별 SSM 하이브리드 활성화(또는 IAM Roles Anywhere 프로필)를 쓰면 그룹 단위로 권한/노드 수를 관리할 수 있다
+# Kata를 쓰려면 베어메탈이거나 중첩 가상화(KVM)가 가능한 VM이어야 하며, 노드에 runsc/kata 런타임과
+# RuntimeClass(gvisor, kata)를 미리 구성해야 한다.
+apiVersion: node.eks.aws/v1alpha1
+kind: NodeConfig
+spec:
+  cluster:
+    name: <cluster-name>
+    region: <region>
+  hybrid:
+    ssm:
+      activationCode: <cpu-batch-activation-code>
+      activationId: <cpu-batch-activation-id>
+    # iamRolesAnywhere:
+    #   nodeName: <node-name>
+    #   trustAnchorArn: <arn>
+    #   profileArn: <cpu-batch-profile-arn>
+    #   roleArn: <cpu-batch-role-arn>
+  kubelet:
+    flags:
+      - --node-labels=node.example.com/pool=cpu-batch
+      - --register-with-taints=dedicated=batch:NoSchedule

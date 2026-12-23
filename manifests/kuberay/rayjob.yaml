@@ -1,0 +1,79 @@
+# KubeRay RayJob — Ray 기반 멀티 노드 학습/RL (Kueue 팀 쿼터 + Volcano gang)
+# RayJob 하나 = 잡 전용 RayCluster 생성 → entrypoint 실행 → 종료 후 클러스터 삭제
+#
+# 전제: KubeRay operator를 batchScheduler=volcano로 설치 (manual/kuberay 참고)
+# 라벨/필드는 KubeRay·Kueue 버전마다 다르므로 `kubectl explain rayjob.spec --recursive`로 확인할 것.
+apiVersion: ray.io/v1
+kind: RayJob
+metadata:
+  name: rl-train
+  namespace: team-a
+  labels:
+    kueue.x-k8s.io/queue-name: training          # Kueue 팀 쿼터
+    kueue.x-k8s.io/priority-class: production
+    ray.io/scheduler-name: volcano               # KubeRay가 Volcano PodGroup 자동 생성
+    volcano.sh/queue-name: onprem-gpu            #   (minMember = head + worker 수)
+spec:
+  entrypoint: python /workspace/train_rl.py --checkpoint-dir=/checkpoints
+  # K8sJobMode: 클러스터 안의 submitter Pod가 head에 잡 제출.
+  # HTTPMode는 operator(클라우드 노드)가 온프렘 head로 직접 HTTP 호출하므로 하이브리드 환경에서 라우팅 문제 발생 가능
+  submissionMode: K8sJobMode
+  shutdownAfterJobFinishes: true
+  ttlSecondsAfterFinished: 600
+  rayClusterSpec:
+    rayVersion: "<ray-version>"
+    enableInTreeAutoscaling: false   # 온프렘 고정 용량 + Kueue 쿼터와 충돌 방지
+    headGroupSpec:
+      rayStartParams:
+        num-gpus: "0"                # head에는 GPU 작업을 배치하지 않음
+      template:
+        spec:
+          containers:
+            - name: ray-head
+              image: rayproject/ray:<ray-version>-gpu   # 실제 학습 이미지로 교체
+              resources:
+                requests:
+                  cpu: "8"
+                  memory: 32Gi
+                limits:
+                  cpu: "8"
+                  memory: 32Gi
+              ports:
+                - containerPort: 6379
+                  name: gcs
+                - containerPort: 8265
+                  name: dashboard
+    workerGroupSpecs:
+      - groupName: gpu
+        replicas: 4
+        minReplicas: 4               # gang 크기 = 고정
+        maxReplicas: 4
+        rayStartParams: {}
+        template:
+          spec:
+            containers:
+              - name: ray-worker
+                image: rayproject/ray:<ray-version>-gpu
+                env:
+                  - name: NCCL_DEBUG
+                    value: INFO
+                resources:
+                  requests:
+                    cpu: "40"
+                    memory: 320Gi
+                    nvidia.com/gpu: 8
+                  limits:
+                    nvidia.com/gpu: 8
+                volumeMounts:
+                  - name: dshm
+                    mountPath: /dev/shm
+                  - name: checkpoints
+                    mountPath: /checkpoints
+            volumes:
+              - name: dshm
+                emptyDir:
+                  medium: Memory
+                  sizeLimit: 64Gi
+              - name: checkpoints
+                persistentVolumeClaim:
+                  claimName: training-checkpoints

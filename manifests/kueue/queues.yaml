@@ -1,0 +1,208 @@
+# 팀 단위 쿼터 / 우선순위 (Kueue)
+# 설치된 Kueue의 API 버전은 `kubectl api-resources | grep kueue`로 확인할 것
+# (v1beta2에서는 ClusterQueue의 spec.cohort → spec.cohortName).
+#
+# Slurm 대응
+#   account / GrpTRES        → ClusterQueue + nominalQuota
+#   shares (fairshare)       → cohort + fairSharing.weight
+#   QOS priority / preempt   → WorkloadPriorityClass + preemption 정책
+#   partition                → ResourceFlavor (온프렘 노드 그룹마다 하나)
+#
+# 온프렘 노드 그룹 (manifests/nodeadm)
+#   gpu-train   → flavor gpu-train   : 팀 ClusterQueue (훈련, RL)
+#   cpu-batch   → flavor cpu-batch   : 팀 ClusterQueue (RL 롤아웃·평가 샌드박스, Ray head, CPU 배치)
+#   gpu-serve   → flavor gpu-serve   : inference ClusterQueue (서빙 전용, 빌려주지 않음)
+#   cpu-system  → Kueue 관리 대상 아님 (모니터링, Inference Gateway 등 상시 시스템 서비스)
+---
+# ---------- ResourceFlavor (노드 그룹) ----------
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: gpu-train
+spec:
+  nodeLabels:
+    node.example.com/pool: gpu-train
+  nodeTaints:
+    - {key: nvidia.com/gpu, value: present, effect: NoSchedule}
+  tolerations:
+    - {key: nvidia.com/gpu, operator: Equal, value: present, effect: NoSchedule}
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: gpu-serve
+spec:
+  nodeLabels:
+    node.example.com/pool: gpu-serve
+  nodeTaints:
+    - {key: nvidia.com/gpu, value: present, effect: NoSchedule}
+  tolerations:
+    - {key: nvidia.com/gpu, operator: Equal, value: present, effect: NoSchedule}
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ResourceFlavor
+metadata:
+  name: cpu-batch
+spec:
+  nodeLabels:
+    node.example.com/pool: cpu-batch
+  nodeTaints:
+    - {key: dedicated, value: batch, effect: NoSchedule}
+  tolerations:
+    - {key: dedicated, operator: Equal, value: batch, effect: NoSchedule}
+---
+# ---------- 우선순위 (Slurm QOS) ----------
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: WorkloadPriorityClass
+metadata:
+  name: production
+value: 1000
+description: "본 학습. 같은 팀의 dev 잡, 빌려간 다른 팀 잡을 선점 가능"
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: WorkloadPriorityClass
+metadata:
+  name: dev
+value: 100
+description: "실험/디버깅 잡"
+---
+# ---------- 팀 쿼터 (Slurm account) ----------
+# flavor 순서가 중요하다: Kueue는 PodSet마다 위에서부터 flavor를 시도한다.
+#   1) cpu-batch : nvidia.com/gpu 쿼터 0 → GPU를 요청하지 않는 Pod(Ray head, 롤아웃/평가 샌드박스)만 들어감
+#   2) gpu-train : GPU를 요청하는 Pod
+# cpu-batch 쿼터가 바닥나면 CPU Pod가 gpu-train으로 넘어갈 수 있다. 막으려면 cpu-batch 쿼터를 넉넉히 두거나
+# ClusterQueue flavorFungibility(whenCanBorrow/whenCanPreempt)를 조정할 것.
+#
+# 예시 용량: gpu-train GPU 32장(4노드 x 8), cpu-batch 512 vCPU. 팀 nominalQuota 합계 = 실제 용량.
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: team-a
+spec:
+  cohort: teams
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: team-a
+  queueingStrategy: BestEffortFIFO
+  fairSharing:
+    weight: "1"
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+      flavors:
+        - name: cpu-batch
+          resources:
+            - {name: "cpu", nominalQuota: 256}
+            - {name: "memory", nominalQuota: 1Ti}
+            - {name: "nvidia.com/gpu", nominalQuota: 0}
+        - name: gpu-train
+          resources:
+            - {name: "cpu", nominalQuota: 192}
+            - {name: "memory", nominalQuota: 1536Gi}
+            - name: "nvidia.com/gpu"
+              nominalQuota: 16
+              borrowingLimit: 16   # 다른 팀이 놀릴 때 최대 16장 더 빌림
+              lendingLimit: 8      # 최대 8장까지만 빌려줌 (8장은 항상 즉시 사용 보장)
+  preemption:
+    withinClusterQueue: LowerPriority      # 팀 내부: production이 dev 선점
+    reclaimWithinCohort: Any               # 빌려준 자원은 언제든 회수
+    borrowWithinCohort:
+      policy: LowerPriority                # 빌려 쓰면서 다른 팀의 낮은 우선순위 잡 선점 허용
+      maxPriorityThreshold: 100            # 단, dev(100) 이하만
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: team-b
+spec:
+  cohort: teams
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: team-b
+  queueingStrategy: BestEffortFIFO
+  fairSharing:
+    weight: "1"
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+      flavors:
+        - name: cpu-batch
+          resources:
+            - {name: "cpu", nominalQuota: 256}
+            - {name: "memory", nominalQuota: 1Ti}
+            - {name: "nvidia.com/gpu", nominalQuota: 0}
+        - name: gpu-train
+          resources:
+            - {name: "cpu", nominalQuota: 192}
+            - {name: "memory", nominalQuota: 1536Gi}
+            - name: "nvidia.com/gpu"
+              nominalQuota: 16
+              borrowingLimit: 16
+              lendingLimit: 8
+  preemption:
+    withinClusterQueue: LowerPriority
+    reclaimWithinCohort: Any
+    borrowWithinCohort:
+      policy: LowerPriority
+      maxPriorityThreshold: 100
+---
+# ---------- 서빙 (gpu-serve) ----------
+# cohort에 넣지 않음 → 훈련 팀이 서빙 GPU를 빌려가거나 선점할 수 없다.
+# 예시 용량: gpu-serve GPU 16장(2노드 x 8).
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: ClusterQueue
+metadata:
+  name: inference
+spec:
+  namespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: inference
+  queueingStrategy: BestEffortFIFO
+  resourceGroups:
+    - coveredResources: ["cpu", "memory", "nvidia.com/gpu"]
+      flavors:
+        - name: gpu-serve
+          resources:
+            - {name: "cpu", nominalQuota: 192}
+            - {name: "memory", nominalQuota: 1536Gi}
+            - {name: "nvidia.com/gpu", nominalQuota: 16}
+  preemption:
+    withinClusterQueue: LowerPriority
+---
+# ---------- 네임스페이스 + LocalQueue ----------
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: LocalQueue
+metadata:
+  name: training
+  namespace: team-a
+spec:
+  clusterQueue: team-a
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-b
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: LocalQueue
+metadata:
+  name: training
+  namespace: team-b
+spec:
+  clusterQueue: team-b
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: inference
+---
+apiVersion: kueue.x-k8s.io/v1beta1
+kind: LocalQueue
+metadata:
+  name: serving
+  namespace: inference
+spec:
+  clusterQueue: inference

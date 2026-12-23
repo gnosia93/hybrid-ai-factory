@@ -1,0 +1,52 @@
+# 수집 대상 (DCGM exporter는 GPU Operator가 ServiceMonitor를 만든다)
+# Service 이름/포트는 설치 버전마다 다르므로 `kubectl -n <ns> get svc -o wide`로 확인 후 수정할 것.
+---
+# Kueue: 팀별 GPU 사용량, 쿼터, 대기 워크로드, evict
+# (Kueue helm 값 enablePrometheus: true로 차트가 직접 만들게 해도 됨)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: kueue
+  namespace: kueue-system
+spec:
+  selector:
+    matchLabels:
+      control-plane: controller-manager
+  endpoints:
+    - port: https
+      scheme: https
+      path: /metrics
+      bearerTokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+      tlsConfig:
+        insecureSkipVerify: true
+---
+# Volcano scheduler: 스케줄링 지연, unschedulable task
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: volcano-scheduler
+  namespace: volcano-system
+spec:
+  selector:
+    matchLabels:
+      app: volcano-scheduler
+  endpoints:
+    - port: metrics
+      path: /metrics
+---
+# vLLM 서빙 Pod: 서빙 Pod에 라벨 monitoring.example.com/scrape: vllm 과 포트 이름 http 를 붙인다
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: vllm
+  namespace: monitoring
+spec:
+  namespaceSelector:
+    any: true
+  selector:
+    matchLabels:
+      monitoring.example.com/scrape: vllm
+  podMetricsEndpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
