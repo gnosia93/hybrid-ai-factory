@@ -50,3 +50,19 @@ spec:
     - port: http
       path: /metrics
       interval: 15s
+---
+# Slinky slurm-exporter: 파티션/노드/잡/account별 Slurm 메트릭
+# (slurm-exporter chart 또는 slurm chart의 metrics 옵션으로 설치. Service 라벨/포트는 설치 후 확인)
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: slurm-exporter
+  namespace: slurm
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: slurm-exporter
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

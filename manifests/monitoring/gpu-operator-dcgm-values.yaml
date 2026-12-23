@@ -12,3 +12,11 @@ dcgmExporter:
   # 메트릭 목록 ConfigMap을 지정한다 (기본 목록에 일부만 포함됨).
   # config:
   #   name: dcgm-metrics
+
+# GPU Operator DaemonSet(드라이버, device plugin, DCGM 등)이 모든 GPU 노드 그룹에 뜨도록 toleration 지정.
+# gpu-slurm 노드는 dedicated=slurm taint가 추가로 붙어 있으므로 이것도 허용해야 한다.
+# (NVSentinel 등 다른 GPU 노드 에이전트도 같은 toleration 필요)
+daemonsets:
+  tolerations:
+    - {key: nvidia.com/gpu, operator: Exists, effect: NoSchedule}
+    - {key: dedicated, operator: Equal, value: slurm, effect: NoSchedule}

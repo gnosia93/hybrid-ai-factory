@@ -19,6 +19,7 @@
 | `<tag>`, `<ray-version>`, `<ver>` | 이미지 · helm chart 전반 | 사용할 버전 고정 |
 | `<agent-image>`, `<eval-harness-image>`, `<sandbox-executor-image>` | `manifests/agentic/*.yaml` | 실제 애플리케이션 이미지 |
 | `<karpenter-node-role>` | `manifests/agentic/cloud-sandbox-nodepool.yaml` | Karpenter 노드 IAM Role |
+| `<gpu-slurm-node-N>` | `manifests/slinky/slurm-values.yaml` (topology.conf) | Slurm 노드 이름 ↔ rack 매핑 |
 | `<tracing-backend>` | `manifests/observability/otel-collector.yaml` | 트레이싱 백엔드 주소 |
 | `<postgres-url>`, `<master-key>` | AI Gateway Secret | LiteLLM DB, master key |
 | NCCL 인터페이스 (`NCCL_SOCKET_IFNAME`, `NCCL_IB_HCA`) | 학습/서빙 매니페스트 (주석) | 온프렘 NIC/HCA 이름 |
@@ -39,6 +40,7 @@
 | kube-prometheus-stack | nodeSelector/affinity 키, Service 이름 | `helm show values` |
 | containerd | 1.x / 2.x 플러그인 경로 (`io.containerd.grpc.v1.cri` → `io.containerd.cri.v1.runtime`) | 노드에서 `containerd --version` |
 | LiteLLM | 설정 키, 팀/키 API, OTel callback | 버전 문서 |
+| Slinky | chart 이름(`ghcr.io/slinkyproject/charts/*`) · 버전, CRD(Controller/NodeSet/LoginSet 등) API 버전, values 키 구조 | `helm show values`, `kubectl api-resources \| grep -i slinky` |
 | Karpenter | `karpenter.sh/v1` NodePool / EC2NodeClass, AL2023 userData(MIME + NodeConfig) | `kubectl api-resources \| grep karpenter` |
 
 ## 3. 실환경 테스트 계획
@@ -66,6 +68,8 @@
 | 1-5 | 학습 중 Pod 1개 kill | JobSet 전체 재시작, PodGroup이 다시 gang으로 동작 (Completed로 남지 않음) |
 | 1-6 | RayJob (head + GPU worker) | head는 cpu-batch, worker는 gpu-train, PodGroup 자동 생성 |
 | 1-7 | (선택) TrainJob | Trainer가 JobSet + PodGroup 생성, Kueue 관리 |
+| 1-8 | Slinky: 4노드 `sbatch` (`--gpus-per-node=8`) | gpu-slurm 노드에서 실행, `srun` NCCL 정상, `GrpTRES` 상한 · QOS 선점 동작 |
+| 1-9 | Kueue 잡이 gpu-train을 꽉 채운 상태에서 Slurm 잡 / 그 반대 | 서로 영향 없음 (노드 그룹 분리) |
 
 ### 단계 2. 인퍼런스
 
@@ -106,6 +110,8 @@
 | LWS 그룹 gang | LWS 그룹은 Volcano gang을 쓰지 않음 → 부분 배치 가능성 | 전용 gpu-serve 풀이라 위험 낮음, 필요 시 LWS gang 옵션 검토 |
 | 클라우드 → 온프렘 Pod IP | OTel remote write, 클라우드에서 온프렘 Service 호출 | remote pod network 라우팅 또는 LoadBalancer IP 노출 결정 필요 |
 | 평가 트래픽 토큰 집계 | 평가는 Inference Gateway를 직접 호출 → AI Gateway 토큰 집계에서 빠짐 | 집계가 필요하면 AI Gateway 경유 |
+| Slurm ↔ Kubernetes 노드 이동 | 라벨 변경만으로 옮기면 실행 중 잡이 죽음, NodeSet replicas · Kueue 쿼터 동시 갱신 필요 | drain 후 이동하는 운영 절차 ([15](15-slurm-slinky.md)) |
+| NVSentinel과 Slurm | 자동 cordon/drain이 slurmd Pod를 내리면 Slurm 노드 down | Slurm drain 먼저 하도록 연동 |
 | Ray head 위치 | flavor 순서에 의존 (cpu-batch 우선) | 1-6 테스트로 확인 |
 
 ## 5. 아직 다루지 않은 것

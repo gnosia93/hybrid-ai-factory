@@ -1,5 +1,8 @@
 # 온프렘 노드 그룹: gpu-train
 # GPU 훈련 풀 — JobSet / TrainJob / RayJob 학습, RL 정책 학습
+# [배타적 GPU 경로] 온프렘 GPU 노드는 Kueue+Volcano 경로(gpu-train, gpu-serve)와 Slurm(Slinky) 경로(gpu-slurm)
+# 중 정확히 한쪽에만 속한다. 노드 그룹 라벨 node.example.com/pool + taint로 구분하며, 서로의 노드를 보지 못한다.
+#   이 그룹은 Kueue+Volcano 경로 전용이다. Slurm(Slinky) slurmd는 gpu-slurm 그룹에만 배치된다.
 #
 # EKS 하이브리드 노드에는 관리형 노드 그룹이 없으므로, 그룹마다 이 NodeConfig 템플릿을 두고
 # 노드 등록 시 사용한다:  sudo nodeadm init -c file://gpu-train.yaml

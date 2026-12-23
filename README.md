@@ -9,13 +9,18 @@ for training, serving, RL rollouts, and evaluation.
 
 Key design points:
 
-- **On-prem node groups without managed node groups** — each pool (`gpu-train`, `gpu-serve`, `cpu-system`, `cpu-batch`) is defined by a
+- **On-prem node groups without managed node groups** — each pool (`gpu-train`, `gpu-serve`, `gpu-slurm`, `cpu-system`, `cpu-batch`) is defined by a
   `nodeadm` NodeConfig template that applies labels and taints at registration time.
 - **Slurm-like team resource management with Kueue** — per-team ClusterQueues in a cohort with borrowing/lending limits,
   workload priority classes, preemption, and fair sharing. Serving GPUs live in a separate queue that training cannot borrow from.
 - **Real gang scheduling with Volcano** — a job's pods are bound only when all of them fit at once, with rack/block placement via
   HyperNode topology. Kueue handles quota and preemption; Volcano handles placement — overlapping features are disabled on each side.
 - **Training** — JobSet by default, with Kubeflow Trainer v2 and KubeRay (for RL/RLHF) as options.
+- **Slurm on Kubernetes (Slinky)** — a dedicated `gpu-slurm` node group runs a real Slurm cluster for users who prefer `sbatch`/`srun`,
+  managed with native Slurm accounts, QOS, and fairshare, and kept isolated from the Kueue/Volcano GPUs.
+  The two GPU paths are **mutually exclusive**: every on-prem GPU node belongs to exactly one of them, separated by the node-group
+  label and taints. Kueue has no flavor for `gpu-slurm`, and `gpu-slurm` nodes carry an extra `dedicated=slurm` taint, so neither
+  side can schedule onto the other's GPUs. Nodes move between paths only through drain → relabel → quota/NodeSet update.
 - **Inference** — vLLM on LeaderWorkerSet for multi-node serving, Gateway API Inference Extension / llm-d for KV-cache-aware routing,
   KEDA autoscaling within the serving quota.
 - **Agentic AI** — an AI gateway (LiteLLM) with per-team token quotas in the cloud, agent runtimes and tool sandboxes (gVisor/Kata via
@@ -40,6 +45,7 @@ EKS 하이브리드 노드로 연결된 온프렘 GPU/CPU 노드 위에 **GPU �
 flowchart LR
     users["사용자 / 애플리케이션"]
     researchers["연구자 / 팀<br/>훈련 · RL · 평가 잡 제출"]
+    hpc["Slurm 사용자<br/>ssh → sbatch / srun"]
 
     subgraph AWS["AWS Region"]
         cp["EKS Control Plane"]
@@ -48,6 +54,7 @@ flowchart LR
                 kueue["Kueue<br/>팀 쿼터 · 우선순위 · 선점 · fair share"]
                 volcano["Volcano<br/>gang · rack 토폴로지 · binpack"]
                 ops["JobSet · Kubeflow Trainer · KubeRay<br/>LWS · GPU Operator controller"]
+                slinkyop["Slinky slurm-operator"]
             end
             subgraph AGENT["에이전트 계층"]
                 aigw["AI Gateway<br/>인증 · 팀별 토큰 쿼터 · rate limit"]
@@ -66,6 +73,7 @@ flowchart LR
                 igw["Inference Gateway<br/>Gateway API Inference Extension<br/>llm-d 스케줄러 · KV 캐시 인지 라우팅"]
                 prom["Prometheus<br/>kube-prometheus-stack"]
                 graf["Grafana<br/>GPU · 팀 쿼터 · 서빙 대시보드"]
+                slurmctl["Slurm 컨트롤 계층<br/>slurmctld · slurmdbd · login"]
             end
             subgraph BATCH["cpu-batch 노드 그룹"]
                 sandbox["샌드박스 gVisor / Kata<br/>RL 롤아웃 · 평가 벤치마크"]
@@ -79,6 +87,9 @@ flowchart LR
             subgraph TRAIN["gpu-train 노드 그룹"]
                 train["훈련<br/>JobSet · TrainJob · RayJob"]
                 rl["RL<br/>Ray 정책 학습 + 롤아웃 vLLM"]
+            end
+            subgraph SLURMG["gpu-slurm 노드 그룹"]
+                slurmd["slurmd NodeSet<br/>Slurm 잡 · Kueue/Volcano 관리 밖"]
             end
         end
         ib{{"IB / RoCE<br/>NCCL · KV 캐시 전송"}}
@@ -103,12 +114,27 @@ flowchart LR
     serve --- ib
     train --- ib
     rl --- ib
+    slurmd --- ib
+    hpc -->|"온프렘 LB"| slurmctl
+    slurmctl -->|"잡 배치"| slurmd
+    slinkyop -.->|"NodeSet 관리"| slurmd
     OGPU --- storage
     OGPU -.->|"DCGM exporter · vLLM 메트릭"| prom
     CTRL -.->|"Kueue · Volcano 메트릭"| prom
     otel -.->|"remote write"| prom
     prom --> graf
 ```
+
+> **두 GPU 스케줄링 경로는 배타적(exclusive)이다.**
+> 온프렘 GPU 노드는 **Kueue + Volcano 경로**(`gpu-train`, `gpu-serve` — JobSet · TrainJob · RayJob · LWS)와
+> **Slurm(Slinky) 경로**(`gpu-slurm` — `sbatch`/`srun`) 중 정확히 한쪽에만 속한다.
+> 구분은 노드 그룹 라벨 `node.example.com/pool`과 taint로 하며, 각 경로는 상대 노드를 보지 못한다.
+> - Kueue에는 `gpu-slurm` flavor가 없으므로 Kueue가 admit한 Pod는 nodeSelector상 Slurm 노드에 갈 수 없고, 그 GPU는 Kueue 쿼터에도 잡히지 않는다
+> - `gpu-slurm` 노드에는 `dedicated=slurm:NoSchedule` taint가 추가로 붙어, GPU toleration만 가진 다른 Pod도 들어오지 못한다
+> - slurmd Pod는 노드의 GPU 8장을 전부 점유하고, 그 안의 분배 · 쿼터 · 우선순위 · gang은 Slurm(account · QOS · fairshare)이 맡는다
+> - Volcano는 `schedulerName: volcano` Pod만, Slurm은 자기 잡만 배치하므로 스케줄러끼리도 겹치지 않는다
+>
+> 노드를 한쪽에서 다른 쪽으로 옮길 때만 두 경로가 만난다: **drain → 그룹 라벨 변경 → NodeSet `replicas`와 Kueue `nominalQuota` 동시 갱신** 순서를 지킨다.
 
 ### 배치 원칙
 
@@ -120,6 +146,8 @@ flowchart LR
 | 온프렘 `cpu-system` | Prometheus · Grafana | 메트릭 대부분이 온프렘 GPU 노드에서 나옴. 수집 트래픽이 DX를 건너지 않음 |
 | 온프렘 `cpu-batch` | RL 롤아웃 · 평가 샌드박스, Ray head, CPU 배치 잡 | GPU와 같은 데이터센터에 둬서 롤아웃 루프 지연 최소화. Kueue 팀 쿼터로 관리 |
 | 온프렘 `gpu-train` | 훈련 · RL | Kueue 팀 쿼터 + Volcano gang |
+| 온프렘 `cpu-system` | Slurm 컨트롤 계층 (slurmctld · slurmdbd · slurmrestd · login) | slurmd와 계속 통신하므로 온프렘에 |
+| 온프렘 `gpu-slurm` | Slinky slurmd NodeSet (`sbatch`/`srun` 사용자) | Kueue flavor 없음 + `dedicated=slurm` taint → Kueue · Volcano 쪽과 GPU를 나눠 씀 |
 | 온프렘 `gpu-serve` | 서빙 | 별도 ClusterQueue(cohort 밖) → 훈련 팀이 빌려가거나 선점할 수 없음 |
 
 ### 온프렘 노드 그룹
@@ -131,7 +159,8 @@ EKS 하이브리드 노드에는 관리형 노드 그룹이 없다. 그룹마다
 |---|---|---|---|---|
 | GPU 훈련 | `gpu-train` | `nvidia.com/gpu=present:NoSchedule` | `gpu-train` (팀 ClusterQueue) | JobSet · TrainJob · RayJob 학습, RL 정책 학습 |
 | GPU 서빙 | `gpu-serve` | `nvidia.com/gpu=present:NoSchedule` | `gpu-serve` (inference ClusterQueue) | vLLM on LWS |
-| CPU 시스템 | `cpu-system` | `dedicated=system:NoSchedule` | – (Kueue 관리 안 함) | Prometheus · Grafana, Inference Gateway |
+| GPU Slurm | `gpu-slurm` | `nvidia.com/gpu=present:NoSchedule`, `dedicated=slurm:NoSchedule` | – (Slurm account/QOS가 관리) | Slinky slurmd NodeSet |
+| CPU 시스템 | `cpu-system` | `dedicated=system:NoSchedule` | – (Kueue 관리 안 함) | Prometheus · Grafana, Inference Gateway, Slurm 컨트롤 계층 |
 | CPU 배치/샌드박스 | `cpu-batch` | `dedicated=batch:NoSchedule` | `cpu-batch` (팀 ClusterQueue) | RL 롤아웃 · 평가 샌드박스(gVisor/Kata), Ray head, CPU 배치 잡 |
 
 - GPU 그룹 NodeConfig에는 rack/block 라벨(`topology.example.com/*`)도 포함 → Volcano HyperNode가 사용
@@ -193,6 +222,7 @@ sequenceDiagram
 |---|---|
 | [00. 전제 조건](docs/00-prerequisites.md) | 하이브리드 노드 설치 이후 갖춰야 할 것 (네트워크, CNI, 컨트롤러 배치, GPU 스택, 샌드박스 런타임), 자주 막히는 부분 |
 | [10. 훈련](docs/10-training.md) | Kueue 팀 쿼터 + Volcano gang, JobSet / Kubeflow Trainer / KubeRay |
+| [15. Slurm (Slinky)](docs/15-slurm-slinky.md) | Slinky로 GPU 노드 일부를 Slurm 클러스터로 제공, Kueue/Volcano와의 비교 · 분리 · 충돌 점검 |
 | [20. 인퍼런스](docs/20-inference.md) | vLLM + LeaderWorkerSet + Inference Gateway(llm-d), 서빙 GPU 분리, 오토스케일, 모델 배포 |
 | [30. 에이전틱 AI](docs/30-agentic-ai.md) | 에이전트 실행 환경, AI Gateway 토큰 쿼터, 에이전트 RL, 평가 벤치마크, 샌드박스 격리 |
 | [90. 남은 작업과 검증 계획](docs/90-verification-plan.md) | 채워야 할 값, 버전 확인 항목, 단계별 실환경 테스트 계획, 알려진 리스크, 아직 다루지 않은 것 |
@@ -207,6 +237,7 @@ sequenceDiagram
 | 배치 | **Volcano** | gang 스케줄링 (잡의 모든 Pod를 동시에 bind), rack/block 토폴로지 배치, GPU binpack | preempt · reclaim, Queue capability (쿼터/선점은 Kueue 담당) |
 | 학습 잡 (기본) | **JobSet** | 멀티 노드 PyTorch 학습 (torchrun). 컴포넌트가 적고 동작이 투명 | – |
 | 학습 잡 (선택) | **Kubeflow Trainer** | 플랫폼팀이 런타임(이미지 · NCCL · gang 정책)을 고정하고 연구자는 TrainJob만 제출. MPI(DeepSpeed/Horovod) 학습 | – |
+| 학습 잡 (선택) | **Slinky (Slurm on K8s)** | 기존 Slurm 사용자를 위한 `sbatch`/`srun` 환경. 전용 `gpu-slurm` 노드 그룹에서 Slurm account · QOS · fairshare로 팀 관리 | slurm-bridge (배치는 Volcano, 쿼터는 Kueue 담당) |
 | 학습 잡 (선택) | **Ray (KubeRay)** | RL/RLHF(veRL, OpenRLHF), 학습 + 롤아웃 + 리워드를 다른 GPU 그룹으로 섞는 파이프라인, Ray Data/Tune, Ray Serve | 오토스케일 (온프렘 고정 용량) |
 | 서빙 엔진 | **vLLM** | 모델 서빙 (TP/PP, prefix caching) | – |
 | 서빙 배포 | **LeaderWorkerSet (LWS)** | 멀티 노드 서빙 그룹(leader + worker) 단위 배포 · 스케일 · 롤링 업데이트 | – |
@@ -223,7 +254,7 @@ sequenceDiagram
 
 | 파일 | 내용 |
 |---|---|
-| `manifests/nodeadm/` | 온프렘 노드 그룹별 NodeConfig 템플릿 (gpu-train, gpu-serve, cpu-system, cpu-batch) |
+| `manifests/nodeadm/` | 온프렘 노드 그룹별 NodeConfig 템플릿 (gpu-train, gpu-serve, gpu-slurm, cpu-system, cpu-batch) |
 | `scripts/label-onprem-node.sh` | 이미 등록된 온프렘 노드의 그룹 라벨 / taint / rack·block 라벨 변경 |
 | `manifests/kueue/kueue-config.yaml` | Kueue 설정 (fairSharing, waitForPodsReady) |
 | `manifests/kueue/queues.yaml` | 노드 그룹별 ResourceFlavor, 우선순위, 팀 ClusterQueue(cohort), 서빙 ClusterQueue, LocalQueue |
@@ -232,6 +263,8 @@ sequenceDiagram
 | `manifests/training/pytorch-jobset.yaml` | 4노드 x 8GPU PyTorch JobSet (schedulerName: volcano) |
 | `scripts/submit-training.sh` | JobSet 제출 + PodGroup(minMember) 자동 생성 |
 | `manifests/kubeflow-trainer/` | Kubeflow Trainer v2 ClusterTrainingRuntime + TrainJob 예제 |
+| `manifests/slinky/slurm-values.yaml` | Slinky Slurm 클러스터 values 예시 (컨트롤 계층 cpu-system, slurmd gpu-slurm, slurm.conf/gres/topology) |
+| `scripts/slurm-accounts.sh` | Slurm 팀 account · QOS · fairshare 초기 설정 |
 | `manifests/kuberay/rayjob.yaml` | KubeRay RayJob 예제 (RL/RLHF 등 Ray 기반 학습) |
 | `manifests/inference/` | vLLM on LWS, Inference Gateway(Gateway · HTTPRoute · InferencePool), KEDA 오토스케일 |
 | `manifests/agentic/` | RuntimeClass(gVisor/Kata), 클라우드 샌드박스 Karpenter NodePool, AI Gateway(LiteLLM), 에이전트 런타임 골격, RL 샌드박스 풀, 평가 벤치마크 Job, 샌드박스 NetworkPolicy |
@@ -249,3 +282,4 @@ sequenceDiagram
 | [manual/kuberay](manual/kuberay/README.md) | Ray/KubeRay 개념, JobSet·Trainer·Ray 비교, Kueue+Volcano 연동, 트러블슈팅 |
 | [manual/inference](manual/inference/README.md) | vLLM · LWS · Inference Gateway · KEDA 설치, 배포/업데이트, 운영 명령, 트러블슈팅 |
 | [manual/agentic](manual/agentic/README.md) | AI Gateway 팀/키 관리, 샌드박스 런타임 확인, 평가 벤치마크 운영, 트러블슈팅 |
+| [manual/slinky](manual/slinky/README.md) | Slinky 설치, Slurm 사용자 사용법, 팀 account 관리, 노드 운영, 트러블슈팅 |

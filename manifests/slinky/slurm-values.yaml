@@ -1,0 +1,91 @@
+# [배타적 GPU 경로] 온프렘 GPU 노드는 Kueue+Volcano 경로(gpu-train, gpu-serve)와 Slurm(Slinky) 경로(gpu-slurm)
+# 중 정확히 한쪽에만 속한다. 노드 그룹 라벨 node.example.com/pool + taint로 구분하며, 서로의 노드를 보지 못한다.
+#   slurmd NodeSet은 gpu-slurm 노드에만 배치되고(nodeSelector + dedicated=slurm toleration) 노드의 GPU를 전부 점유한다.
+#   그 안의 쿼터 · 우선순위 · gang은 Slurm이 맡고, Kueue/Volcano는 관여하지 않는다.
+#
+# Slinky (SchedMD) — Kubernetes 위의 Slurm 클러스터
+#
+# 설치 (chart 이름/버전은 Slinky 릴리스 문서로 확인)
+#   helm install slurm-operator-crds oci://ghcr.io/slinkyproject/charts/slurm-operator-crds --version <ver>
+#   helm install slurm-operator oci://ghcr.io/slinkyproject/charts/slurm-operator --version <ver> \
+#     -n slinky --create-namespace          # operator + webhook → 클라우드 노드에 고정
+#   helm install slurm oci://ghcr.io/slinkyproject/charts/slurm --version <ver> \
+#     -n slurm --create-namespace -f manifests/slinky/slurm-values.yaml
+#
+# !! 아래는 "무엇을 어디에 두는가"를 표현한 예시 구조다. 키 이름은 chart 버전마다 다르므로
+#    `helm show values oci://ghcr.io/slinkyproject/charts/slurm --version <ver>`로 확인해서 옮길 것.
+#
+# 배치
+#   slurmctld, slurmdbd(+MariaDB), slurmrestd, login → 온프렘 cpu-system  (slurmd와 계속 통신하므로 온프렘에)
+#   slurmd NodeSet                                    → 온프렘 gpu-slurm    (노드당 slurmd Pod 1개, GPU 8장 전부 점유)
+
+controller:                       # slurmctld
+  nodeSelector: {node.example.com/pool: cpu-system}
+  tolerations:
+    - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+  persistence:
+    storageClassName: <onprem-storage-class>   # StateSaveLocation
+    size: 50Gi
+
+accounting:                       # slurmdbd — 팀 account / QOS / fairshare 사용량 저장 (필수)
+  enabled: true
+  nodeSelector: {node.example.com/pool: cpu-system}
+  tolerations:
+    - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+  # 외부 MariaDB를 쓰거나 chart의 MariaDB 하위 chart를 cpu-system에 배치
+
+restapi:                          # slurmrestd — 웹 포털/자동화용 REST API
+  enabled: true
+  nodeSelector: {node.example.com/pool: cpu-system}
+  tolerations:
+    - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+
+loginsets:                        # 사용자가 SSH로 접속해 sbatch/srun 하는 login Pod
+  login:
+    replicas: 2
+    nodeSelector: {node.example.com/pool: cpu-system}
+    tolerations:
+      - {key: dedicated, operator: Equal, value: system, effect: NoSchedule}
+    service:
+      type: LoadBalancer          # 온프렘 LB IP (Cilium LB IPAM / MetalLB). 사내망/DX에서 SSH 접속
+    # 사용자 인증: SSSD/LDAP 연동, /home 공유 볼륨 마운트
+
+nodesets:                         # slurmd
+  gpu:
+    replicas: 4                   # gpu-slurm 노드 수와 일치 (노드당 1 Pod)
+    nodeSelector: {node.example.com/pool: gpu-slurm}
+    tolerations:
+      - {key: nvidia.com/gpu, operator: Equal, value: present, effect: NoSchedule}
+      - {key: dedicated, operator: Equal, value: slurm, effect: NoSchedule}
+    partition:
+      enabled: true
+      name: gpu
+    slurmd:
+      resources:
+        limits:
+          nvidia.com/gpu: 8       # 노드의 GPU를 slurmd Pod가 전부 잡는다 → Slurm이 job에 분배
+    # slurmd 노드 이름/특성에 rack 정보를 넣어 topology.conf와 맞출 것
+    # 공유 스토리지(/home, /data, /checkpoints)를 slurmd와 login에 같은 경로로 마운트
+
+# slurm.conf / gres.conf / topology.conf 추가 설정 (chart의 extraConf / configFiles 류 키에 넣는다)
+slurmConfig: |
+  GresTypes=gpu
+  SelectType=select/cons_tres
+  SelectTypeParameters=CR_Core_Memory
+  # 팀 account / QOS / fairshare (Kueue 설계와 같은 개념을 Slurm 네이티브로)
+  PriorityType=priority/multifactor
+  PriorityWeightFairshare=10000
+  PriorityWeightQOS=10000
+  PriorityWeightAge=1000
+  PriorityDecayHalfLife=7-0
+  AccountingStorageEnforce=associations,limits,qos
+  PreemptType=preempt/qos
+  PreemptMode=REQUEUE
+  # 토폴로지: rack/block 단위 배치 (topology.conf에 switch 정의)
+  TopologyPlugin=topology/tree
+gresConfig: |
+  AutoDetect=nvml
+topologyConfig: |
+  SwitchName=rack-01 Nodes=<gpu-slurm-node-1>,<gpu-slurm-node-2>
+  SwitchName=rack-02 Nodes=<gpu-slurm-node-3>,<gpu-slurm-node-4>
+  SwitchName=block-a Switches=rack-01,rack-02

@@ -4,7 +4,7 @@
 #
 # 사용법:
 #   ./label-onprem-node.sh <node> <pool> [<block> <rack>]
-#   pool: gpu-train | gpu-serve | cpu-system | cpu-batch
+#   pool: gpu-train | gpu-serve | gpu-slurm | cpu-system | cpu-batch
 #   GPU 풀은 block/rack 필수 (Volcano HyperNode 토폴로지에 사용)
 # 예:
 #   ./label-onprem-node.sh mi-0abc gpu-train block-a rack-01
@@ -15,9 +15,11 @@ node=${1:?usage: $0 <node> <pool> [<block> <rack>]}
 pool=${2:?pool required}
 
 topo=()
+extra_taint=""
 case $pool in
-  gpu-train|gpu-serve)
+  gpu-train|gpu-serve|gpu-slurm)
     taint="nvidia.com/gpu=present:NoSchedule"
+    [[ $pool == gpu-slurm ]] && extra_taint="dedicated=slurm:NoSchedule"
     block=${3:?GPU pool requires <block> <rack>}
     rack=${4:?GPU pool requires <block> <rack>}
     topo=(topology.example.com/block="$block" topology.example.com/rack="$rack") ;;
@@ -36,4 +38,5 @@ kubectl taint node "$node" nvidia.com/gpu- >/dev/null 2>&1 || true
 kubectl taint node "$node" dedicated- >/dev/null 2>&1 || true
 kubectl label node "$node" --overwrite node.example.com/pool="$pool" ${topo[@]+"${topo[@]}"}
 kubectl taint node "$node" --overwrite "$taint"
-echo "$node -> $pool ($taint)"
+[[ -n $extra_taint ]] && kubectl taint node "$node" --overwrite "$extra_taint"
+echo "$node -> $pool ($taint${extra_taint:+, $extra_taint})"

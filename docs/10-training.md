@@ -117,6 +117,10 @@ kubectl -n team-a get pods -o wide               # 모두 온프렘, 같은 rack
 - 설치된 Kueue/Volcano 버전의 API 버전과 필드명 (`cohort` vs `cohortName`, HyperNode selector 종류, `networkTopology` 필드)
 - 노드 1대 장애 상태에서 32 GPU 잡 제출 → Volcano 대기 → 15분 후 Kueue evict → 다른 팀 잡이 쿼터를 쓰는지
 
+## Slurm 사용자
+
+`sbatch`/`srun`을 그대로 쓰려는 사용자는 Kueue/Volcano 경로 대신 전용 `gpu-slurm` 노드 그룹의 Slinky Slurm 클러스터를 쓴다 → [15. Slurm (Slinky)](15-slurm-slinky.md)
+
 ## 매뉴얼
 
 - [Kueue 운영 매뉴얼](../manual/kueue/README.md)

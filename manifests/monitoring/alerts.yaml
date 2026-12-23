@@ -31,12 +31,12 @@ spec:
     - name: gpu-efficiency
       rules:
         - alert: GPUAllocatedButIdle
-          expr: avg by (namespace, pod) (DCGM_FI_DEV_GPU_UTIL{pod!=""}) < 5
+          expr: avg by (namespace, pod) (DCGM_FI_DEV_GPU_UTIL{pod!="", namespace!="slurm"}) < 5
           for: 30m
           labels: {severity: info}
           annotations:
             summary: "{{ $labels.namespace }}/{{ $labels.pod }} GPU 할당 후 30분간 사용률 5% 미만"
-            description: "멈춘 학습, 대기 중인 디버그 Pod 등 GPU 낭비 의심."
+            description: "멈춘 학습, 대기 중인 디버그 Pod 등 GPU 낭비 의심. (slurmd Pod는 GPU를 상시 점유하므로 제외 — Slurm 사용률은 slurm-exporter로)"
     - name: team-quota
       rules:
         - alert: KueueWorkloadsPendingLong
