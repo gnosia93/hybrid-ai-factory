@@ -1,0 +1,26 @@
+# 서빙 그룹 오토스케일 (KEDA)
+# LWS는 scale subresource를 지원하므로 KEDA/HPA가 replicas(그룹 수)를 조정할 수 있다.
+# 새 그룹은 Kueue inference ClusterQueue 쿼터 안에서만 admit된다 → 쿼터(gpu-serve 32 GPU) / 그룹당 16 GPU = 최대 2.
+# 온프렘은 노드 오토스케일이 없으므로 maxReplicaCount를 실제 gpu-serve 용량에 맞출 것.
+#
+# 전제: KEDA 설치 (keda-operator, admission webhook은 클라우드 노드에)
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: llm-large
+  namespace: inference
+spec:
+  scaleTargetRef:
+    apiVersion: leaderworkerset.x-k8s.io/v1
+    kind: LeaderWorkerSet
+    name: llm-large
+  minReplicaCount: 1
+  maxReplicaCount: 2
+  cooldownPeriod: 900               # 모델 로딩이 오래 걸리므로 축소는 천천히
+  triggers:
+    - type: prometheus
+      metadata:
+        # kube-prometheus-stack(release 이름 monitoring)의 Prometheus Service. 실제 이름 확인
+        serverAddress: http://monitoring-kube-prometheus-prometheus.monitoring.svc:9090
+        query: sum(vllm:num_requests_waiting{model_name="llm-large"})
+        threshold: "10"             # 그룹당 대기 요청 10개 초과 시 증설

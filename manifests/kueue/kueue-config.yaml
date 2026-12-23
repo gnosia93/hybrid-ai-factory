@@ -32,6 +32,7 @@ integrations:
   frameworks:
     - batch/job
     - jobset.x-k8s.io/jobset
+    - leaderworkerset.x-k8s.io/leaderworkerset   # 서빙 (manifests/inference)
     # 사용하는 경우에만 추가 (Kueue 버전별 지원 여부 확인)
     # - trainer.kubeflow.org/trainjob   # Kubeflow Trainer v2
     # - ray.io/rayjob                   # KubeRay

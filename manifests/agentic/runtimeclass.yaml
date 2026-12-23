@@ -1,0 +1,51 @@
+# 샌드박스 런타임 (RuntimeClass)
+# RuntimeClass의 scheduling 필드가 Pod에 nodeSelector/toleration을 자동으로 합쳐 주므로,
+# runtimeClassName만 지정하면 런타임이 설치된 노드 그룹으로 간다.
+#
+# 격리 수준: runc(기본) < gVisor(사용자 공간 커널, syscall 가로채기) < Kata(경량 VM, 별도 커널)
+#   - gVisor : 대량 롤아웃/평가 샌드박스 기본값. 시작이 빠르고 밀도가 높음
+#   - Kata   : 신뢰할 수 없는 코드를 더 강하게 격리할 때. 베어메탈 또는 중첩 가상화 필요
+#
+# 전제: 온프렘 cpu-batch 노드에 runsc / kata-runtime이 설치되고 containerd에 handler가 등록되어 있어야 함
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor
+handler: runsc
+scheduling:
+  nodeSelector:
+    node.example.com/pool: cpu-batch
+  tolerations:
+    - {key: dedicated, operator: Equal, value: batch, effect: NoSchedule}
+overhead:
+  podFixed: {cpu: 100m, memory: 64Mi}
+---
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: kata
+handler: kata                         # 설치 방식에 따라 kata-qemu, kata-clh 등
+scheduling:
+  nodeSelector:
+    node.example.com/pool: cpu-batch
+  tolerations:
+    - {key: dedicated, operator: Equal, value: batch, effect: NoSchedule}
+overhead:
+  podFixed: {cpu: 250m, memory: 160Mi}
+---
+# 클라우드의 에이전트 도구 샌드박스용 (선택)
+# Karpenter NodePool에 node.example.com/pool=cloud-sandbox 라벨과 runsc가 설치된 AMI(userData)를 구성해야 한다.
+# Kata를 클라우드에서 쓰려면 베어메탈(.metal) 인스턴스가 필요하다.
+apiVersion: node.k8s.io/v1
+kind: RuntimeClass
+metadata:
+  name: gvisor-cloud
+handler: runsc
+scheduling:
+  nodeSelector:
+    node.example.com/pool: cloud-sandbox
+  tolerations:
+    - {key: dedicated, operator: Equal, value: sandbox, effect: NoSchedule}
+overhead:
+  podFixed: {cpu: 100m, memory: 64Mi}

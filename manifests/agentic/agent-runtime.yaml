@@ -1,0 +1,50 @@
+# 에이전트 런타임 골격 (클라우드 노드)
+# 에이전트 프레임워크(LangGraph, OpenAI Agents SDK, Claude Agent SDK 등)는 자유. 이 레포가 정하는 것은 연결 규칙이다.
+#   - LLM 호출: AI Gateway(litellm.agent-gateway) — 팀 virtual key 사용, 모델 서버에 직접 붙지 않음
+#   - 도구 실행: 신뢰할 수 없는 코드는 샌드박스 Pod(runtimeClassName: gvisor-cloud)에서 실행
+#   - 상태: 세션/메모리/벡터 DB는 관리형 서비스 또는 별도 StatefulSet
+#   - 관측성: OTel 트레이스 (에이전트 스텝 · 도구 호출 · LLM 호출을 하나의 trace로)
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: team-a-agents
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: research-agent
+  namespace: team-a-agents
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: research-agent}
+  template:
+    metadata:
+      labels: {app: research-agent}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: eks.amazonaws.com/compute-type, operator: NotIn, values: ["hybrid"]}
+      containers:
+        - name: agent
+          image: <agent-image>
+          env:
+            - name: OPENAI_BASE_URL
+              value: http://litellm.agent-gateway.svc/v1
+            - name: OPENAI_API_KEY             # AI Gateway에서 발급한 team-a virtual key
+              valueFrom:
+                secretKeyRef: {name: team-a-llm-key, key: api-key}
+            - name: MODEL
+              value: llm-large
+            - name: MCP_SERVERS                # 사용할 MCP 서버 목록 (구현에 맞게)
+              value: http://mcp-search.team-a-agents.svc/mcp
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability.svc:4317
+            - name: OTEL_SERVICE_NAME
+              value: research-agent
+          resources:
+            requests: {cpu: 500m, memory: 1Gi}

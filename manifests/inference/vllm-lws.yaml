@@ -1,0 +1,97 @@
+# 멀티 노드 vLLM 서빙 (LeaderWorkerSet)
+# 서빙 그룹 1개 = leader 1 + worker 1 = 2노드 x 8GPU (TP 8 x PP 2). replicas = 그룹 수.
+#
+# 배치: Kueue LocalQueue `serving` → inference ClusterQueue → gpu-serve flavor
+#       (nodeSelector node.example.com/pool=gpu-serve 와 GPU toleration을 Kueue가 주입)
+# 라우팅: leader Pod 라벨 app.kubernetes.io/name=llm-large 를 InferencePool이 선택 (inference-gateway.yaml)
+# 메트릭: leader Pod 라벨 monitoring.example.com/scrape=vllm + 포트 이름 http → PodMonitor가 수집
+#
+# 버전 확인 필요: LWS API 버전, Kueue LWS integration 지원 버전, vLLM 이미지 태그/인자
+apiVersion: leaderworkerset.x-k8s.io/v1
+kind: LeaderWorkerSet
+metadata:
+  name: llm-large
+  namespace: inference
+  labels:
+    kueue.x-k8s.io/queue-name: serving
+spec:
+  replicas: 1                       # KEDA가 조정 (vllm-autoscale.yaml)
+  rolloutStrategy:
+    type: RollingUpdate
+    rollingUpdateConfiguration:
+      maxUnavailable: 0
+      maxSurge: 1                   # 새 그룹을 먼저 띄우고 기존 그룹 제거 (GPU 여유 필요)
+  leaderWorkerTemplate:
+    size: 2                         # 그룹당 Pod 수 (leader 포함)
+    restartPolicy: RecreateGroupOnPodRestart   # 그룹 내 Pod 하나가 죽으면 그룹 전체 재생성
+    leaderTemplate:
+      metadata:
+        labels:
+          app.kubernetes.io/name: llm-large
+          role: leader
+          monitoring.example.com/scrape: vllm
+      spec:
+        containers:
+          - name: vllm
+            image: vllm/vllm-openai:<tag>
+            command: ["bash", "-c"]
+            args:
+              - |
+                set -e
+                ray start --head --port=6379
+                # 그룹의 모든 노드가 Ray에 붙을 때까지 대기
+                until python3 -c "import ray,sys; ray.init(address='auto', logging_level='ERROR'); sys.exit(0 if sum(n['Alive'] for n in ray.nodes()) >= ${LWS_GROUP_SIZE} else 1)"; do
+                  sleep 5
+                done
+                exec vllm serve /models/llm-large \
+                  --served-model-name llm-large \
+                  --port 8000 \
+                  --tensor-parallel-size 8 \
+                  --pipeline-parallel-size 2 \
+                  --distributed-executor-backend ray \
+                  --enable-prefix-caching
+            env:
+              - name: NCCL_DEBUG
+                value: WARN
+            ports:
+              - name: http
+                containerPort: 8000
+            readinessProbe:
+              httpGet: {path: /health, port: 8000}
+              initialDelaySeconds: 120
+              periodSeconds: 10
+            resources:
+              requests: {cpu: "40", memory: 320Gi, nvidia.com/gpu: 8}
+              limits: {nvidia.com/gpu: 8}
+            volumeMounts:
+              - {name: dshm, mountPath: /dev/shm}
+              - {name: models, mountPath: /models, readOnly: true}
+        volumes:
+          - name: dshm
+            emptyDir: {medium: Memory, sizeLimit: 64Gi}
+          - name: models            # 온프렘 공유 스토리지의 모델 가중치 (훈련 체크포인트를 변환해 배포)
+            persistentVolumeClaim:
+              claimName: model-weights
+    workerTemplate:
+      spec:
+        containers:
+          - name: vllm
+            image: vllm/vllm-openai:<tag>
+            command: ["bash", "-c"]
+            args:
+              - exec ray start --address=${LWS_LEADER_ADDRESS}:6379 --block
+            env:
+              - name: NCCL_DEBUG
+                value: WARN
+            resources:
+              requests: {cpu: "40", memory: 320Gi, nvidia.com/gpu: 8}
+              limits: {nvidia.com/gpu: 8}
+            volumeMounts:
+              - {name: dshm, mountPath: /dev/shm}
+              - {name: models, mountPath: /models, readOnly: true}
+        volumes:
+          - name: dshm
+            emptyDir: {medium: Memory, sizeLimit: 64Gi}
+          - name: models
+            persistentVolumeClaim:
+              claimName: model-weights

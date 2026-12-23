@@ -1,0 +1,65 @@
+# 샌드박스 네트워크 격리
+# 에이전트가 생성한 코드는 신뢰할 수 없으므로 기본 차단 후 필요한 곳만 연다.
+#   - 허용: DNS, 온프렘 Inference Gateway
+#   - 차단: 클러스터 내부 다른 서비스, 클라우드(VPC), 인터넷, 노드/메타데이터
+# Cilium을 쓰므로 표준 NetworkPolicy가 적용된다. FQDN 단위 허용이 필요하면 CiliumNetworkPolicy(toFQDNs) 사용.
+---
+# RL 롤아웃 샌드박스: 들어오는 요청은 RL 잡(team 네임스페이스)에서만, 나가는 트래픽은 DNS만
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: code-sandbox
+  namespace: rl-sandbox
+spec:
+  podSelector:
+    matchLabels:
+      sandbox.example.com/role: executor
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchExpressions:
+              - {key: kubernetes.io/metadata.name, operator: In, values: [team-a, team-b]}
+      ports:
+        - {port: 8080, protocol: TCP}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+---
+# 평가 샌드박스: DNS + Inference Gateway만
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: eval-sandbox
+  namespace: team-a
+spec:
+  podSelector:
+    matchLabels:
+      sandbox.example.com/role: eval
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: kube-system}
+          podSelector:
+            matchLabels: {k8s-app: kube-dns}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: inference}
+      ports:
+        - {port: 80, protocol: TCP}
+    # Inference Gateway를 LoadBalancer IP로 호출한다면 ipBlock으로 그 IP를 허용
+    # - to:
+    #     - ipBlock: {cidr: <onprem-inference-gateway-ip>/32}
+    #   ports:
+    #     - {port: 80, protocol: TCP}

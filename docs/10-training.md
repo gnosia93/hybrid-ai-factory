@@ -1,4 +1,4 @@
-# 온프렘 GPU 멀티 노드 분산 학습: Kueue(팀 쿼터) + Volcano(gang 배치)
+# 10. 훈련: 온프렘 GPU 멀티 노드 분산 학습 — Kueue(팀 쿼터) + Volcano(gang 배치)
 
 ## 전제
 

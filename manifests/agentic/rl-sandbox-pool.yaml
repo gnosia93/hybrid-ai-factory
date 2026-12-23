@@ -1,0 +1,61 @@
+# RL 롤아웃용 샌드박스 풀 (온프렘 cpu-batch, gVisor)
+# RL 프레임워크(veRL, OpenRLHF 등)의 롤아웃 actor가 HTTP로 코드 실행/도구 호출을 요청하는 서비스.
+# GPU(gpu-train)의 정책 학습 · 롤아웃 vLLM과 같은 데이터센터에 있으므로 롤아웃 루프가 DX를 건너지 않는다.
+#
+# 주의: Deployment는 Kueue 관리 대상이 아니다. 이 풀이 쓰는 cpu-batch CPU만큼
+#       팀 ClusterQueue의 cpu-batch nominalQuota 합계를 줄여 둘 것 (쿼터와 실제 용량 일치).
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: rl-sandbox
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: code-sandbox
+  namespace: rl-sandbox
+spec:
+  replicas: 32
+  selector:
+    matchLabels: {app: code-sandbox}
+  template:
+    metadata:
+      labels:
+        app: code-sandbox
+        sandbox.example.com/role: executor
+    spec:
+      runtimeClassName: gvisor         # cpu-batch nodeSelector/toleration은 RuntimeClass가 주입
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: sandbox
+          image: <sandbox-executor-image>   # 예: SandboxFusion 등 코드 실행 서버
+          ports:
+            - {name: http, containerPort: 8080}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "2", memory: 4Gi, ephemeral-storage: 2Gi}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: tmp
+          emptyDir: {sizeLimit: 1Gi}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: code-sandbox
+  namespace: rl-sandbox
+spec:
+  selector: {app: code-sandbox}
+  ports:
+    - {name: http, port: 80, targetPort: 8080}

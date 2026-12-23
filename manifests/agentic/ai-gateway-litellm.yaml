@@ -1,0 +1,83 @@
+# AI Gateway (클라우드 노드) — LiteLLM proxy 예시
+#   - 에이전트/애플리케이션의 단일 진입점 (OpenAI 호환 API)
+#   - 팀별 virtual key, 토큰 rate limit(TPM/RPM), 예산
+#   - 모델 이름 → 온프렘 Inference Gateway(DX/VPN 경유)로 라우팅
+#   - 요청/토큰 메트릭과 트레이스를 OTel로 전송
+#
+# 대안: Envoy AI Gateway (Gateway API 기반, 토큰 기반 rate limit) — 이미 Envoy 계열을 쓴다면 고려
+# 전제: 키/사용량 저장용 Postgres (예: Amazon RDS) — Secret ai-gateway-secrets 에 DATABASE_URL, LITELLM_MASTER_KEY
+# 이미지 태그와 설정 키는 LiteLLM 버전 문서로 확인할 것.
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agent-gateway
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  namespace: agent-gateway
+data:
+  config.yaml: |
+    model_list:
+      - model_name: llm-large
+        litellm_params:
+          model: hosted_vllm/llm-large              # OpenAI 호환 vLLM 엔드포인트
+          api_base: http://<onprem-inference-gateway-ip>/v1
+          timeout: 600
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY
+      database_url: os.environ/DATABASE_URL
+    litellm_settings:
+      callbacks: ["otel", "prometheus"]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: agent-gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: litellm}
+  template:
+    metadata:
+      labels: {app: litellm}
+    spec:
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+              - matchExpressions:
+                  - {key: eks.amazonaws.com/compute-type, operator: NotIn, values: ["hybrid"]}
+      containers:
+        - name: litellm
+          image: ghcr.io/berriai/litellm:<tag>
+          args: ["--config", "/etc/litellm/config.yaml", "--port", "4000"]
+          envFrom:
+            - secretRef: {name: ai-gateway-secrets}
+          env:
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability.svc:4317
+          ports:
+            - {name: http, containerPort: 4000}
+          readinessProbe:
+            httpGet: {path: /health/readiness, port: 4000}
+          resources:
+            requests: {cpu: "1", memory: 2Gi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/litellm}
+      volumes:
+        - name: config
+          configMap: {name: litellm-config}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: agent-gateway
+spec:
+  selector: {app: litellm}
+  ports:
+    - {name: http, port: 80, targetPort: 4000}

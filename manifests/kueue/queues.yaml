@@ -146,7 +146,7 @@ spec:
 ---
 # ---------- 서빙 (gpu-serve) ----------
 # cohort에 넣지 않음 → 훈련 팀이 서빙 GPU를 빌려가거나 선점할 수 없다.
-# 예시 용량: gpu-serve GPU 16장(2노드 x 8).
+# 예시 용량: gpu-serve GPU 32장(4노드 x 8) = 2노드 x 8GPU 서빙 그룹 최대 2개.
 apiVersion: kueue.x-k8s.io/v1beta1
 kind: ClusterQueue
 metadata:
@@ -161,9 +161,9 @@ spec:
       flavors:
         - name: gpu-serve
           resources:
-            - {name: "cpu", nominalQuota: 192}
-            - {name: "memory", nominalQuota: 1536Gi}
-            - {name: "nvidia.com/gpu", nominalQuota: 16}
+            - {name: "cpu", nominalQuota: 384}
+            - {name: "memory", nominalQuota: 3Ti}
+            - {name: "nvidia.com/gpu", nominalQuota: 32}
   preemption:
     withinClusterQueue: LowerPriority
 ---

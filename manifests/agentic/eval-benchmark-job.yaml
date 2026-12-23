@@ -1,0 +1,54 @@
+# 에이전트 평가 벤치마크 (대량 병렬 샌드박스)
+# 태스크 500개를 Pod 100개씩 병렬 실행. Pod 하나 = 태스크 하나(JOB_COMPLETION_INDEX).
+#
+# 배치
+#   - Kueue: team-a LocalQueue → GPU를 요청하지 않으므로 flavor 순서상 cpu-batch에 admit
+#   - Volcano 사용 안 함: 태스크끼리 독립이라 gang이 필요 없다 (gang은 분산 학습/서빙 그룹에만)
+#   - runtimeClassName: gvisor → 에이전트가 생성한 코드를 격리 실행
+#
+# 모델 호출: 온프렘 Inference Gateway를 직접 호출 (클라우드 AI Gateway를 거치면 DX를 두 번 왕복)
+#           팀 토큰 사용량 집계가 필요하면 AI Gateway를 경유하도록 바꾼다.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agent-eval-swe
+  namespace: team-a
+  labels:
+    kueue.x-k8s.io/queue-name: training
+    kueue.x-k8s.io/priority-class: dev
+  annotations:
+    # 쿼터가 부족하면 parallelism을 줄여서라도 시작 (최소 20개)
+    kueue.x-k8s.io/job-min-parallelism: "20"
+spec:
+  completions: 500
+  parallelism: 100
+  completionMode: Indexed
+  backoffLimitPerIndex: 1             # 태스크별 1회 재시도, 실패해도 다른 태스크는 계속
+  maxFailedIndexes: 50
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata:
+      labels:
+        sandbox.example.com/role: eval
+    spec:
+      runtimeClassName: gvisor
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      containers:
+        - name: eval
+          image: <eval-harness-image>
+          args: ["--task-index", "$(JOB_COMPLETION_INDEX)", "--output", "/results"]
+          env:
+            - name: OPENAI_BASE_URL
+              value: http://<onprem-inference-gateway-ip>/v1
+            - name: MODEL
+              value: llm-large
+          resources:
+            requests: {cpu: "2", memory: 4Gi}
+            limits: {cpu: "2", memory: 4Gi}
+          volumeMounts:
+            - {name: results, mountPath: /results}
+      volumes:
+        - name: results
+          persistentVolumeClaim:
+            claimName: eval-results
