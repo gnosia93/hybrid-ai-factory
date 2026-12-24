@@ -34,9 +34,6 @@ Key design points:
 EKS 하이브리드 노드로 연결된 온프렘 GPU/CPU 노드 위에 **GPU 훈련 · 인퍼런스 · 에이전틱 AI 클러스터**를 구성하는 레포.
 하이브리드 노드 설치는 완료된 것으로 가정한다.
 
-> **검증 상태**: 문서와 매니페스트는 설계 단계다. YAML/스크립트 문법만 검증했고, 실제 EKS + 온프렘 환경 배포 테스트는 별도로 진행할 예정이다.
-> 각 파일에 "버전 확인 필요"로 표시한 필드는 설치 버전에 맞춰 확인할 것.
-
 ## 아키텍처
 
 ![](https://github.com/gnosia93/hybrid-ai-factory/blob/main/images/hybrid-ai-factory-2.jpg)
