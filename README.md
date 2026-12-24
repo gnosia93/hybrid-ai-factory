@@ -3,9 +3,7 @@
 **hybrid-ai-factory** is a reference design for running a **GPU training, inference, and agentic AI cluster** on Amazon EKS,
 where all GPUs live **on-premises** and are attached to the cluster as **EKS Hybrid Nodes**. The cloud side (VPC nodes)
 hosts the control-plane add-ons and the elastic, user-facing agent tier; the on-premises side hosts GPU and CPU node groups
-for training, serving, RL rollouts, and evaluation.
-
-A repository for building a GPU training, inference, and agentic AI cluster on on-premises GPU/CPU nodes connected as EKS Hybrid Nodes. It assumes the hybrid nodes are already installed. For hybrid node installation, see here [blocked].
+for training, serving, RL rollouts, and evaluation. This repo assumes the hybrid nodes are already installed; for installation, see EKS Hybrid Nodes.
 
 Key design points:
 
