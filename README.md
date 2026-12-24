@@ -284,5 +284,5 @@ sequenceDiagram
 
 ## 3. AI Backend Network 
 
-* [AI Backend Network(RDMA Fabric) 정리]()
+* [AI Backend Network(RDMA Fabric) 정리](https://github.com/gnosia93/hybrid-ai-factory/tree/main/manual/rdma-fabric)
 
