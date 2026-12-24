@@ -5,6 +5,8 @@ where all GPUs live **on-premises** and are attached to the cluster as **EKS Hyb
 hosts the control-plane add-ons and the elastic, user-facing agent tier; the on-premises side hosts GPU and CPU node groups
 for training, serving, RL rollouts, and evaluation.
 
+A repository for building a GPU training, inference, and agentic AI cluster on on-premises GPU/CPU nodes connected as EKS Hybrid Nodes. It assumes the hybrid nodes are already installed. For hybrid node installation, see here [blocked].
+
 Key design points:
 
 - **On-prem node groups without managed node groups** — each pool (`gpu-train`, `gpu-serve`, `gpu-slurm`, `cpu-system`, `cpu-batch`) is defined by a
@@ -29,10 +31,6 @@ Key design points:
 > **Status**: design stage. Manifests and scripts are syntax-validated only; end-to-end testing on a real EKS + on-prem environment
 > is planned separately — see [docs/90-verification-plan.md](docs/90-verification-plan.md). Documentation below is in Korean.
 
----
-
-EKS 하이브리드 노드로 연결된 온프렘 GPU/CPU 노드 위에 **GPU 훈련 · 인퍼런스 · 에이전틱 AI 클러스터**를 구성하는 레포.
-하이브리드 노드 설치는 완료된 것으로 가정한다.
 
 ## 아키텍처
 
