@@ -281,3 +281,7 @@ sequenceDiagram
 | [manual/inference](manual/inference/README.md) | vLLM · LWS · Inference Gateway · KEDA 설치, 배포/업데이트, 운영 명령, 트러블슈팅 |
 | [manual/agentic](manual/agentic/README.md) | AI Gateway 팀/키 관리, 샌드박스 런타임 확인, 평가 벤치마크 운영, 트러블슈팅 |
 | [manual/slinky](manual/slinky/README.md) | Slinky 설치, Slurm 사용자 사용법, 팀 account 관리, 노드 운영, 트러블슈팅 |
+
+## 3. fabric 
+
+
