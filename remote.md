@@ -48,3 +48,24 @@ SSM 방식이면 `HostName`에 인스턴스 ID를 넣고 `ProxyCommand aws ssm s
 ## 주의할 점
 - 키 파일 내용이나 액세스 키는 markdown 문서에 적지 말고, 파일 경로만 적어 두세요.
 - 배스천에서는 액세스 키보다 인스턴스 역할을 쓰는 것이 안전합니다.
+
+---
+
+네, Claude Code는 됩니다. 공식 문서에 LLM 게이트웨이 연동 방법이 나와 있고, Anthropic API 형식(/v1/messages)을 제공하는 게이트웨이면 붙일 수 있습니다. LiteLLM 프록시는 이 형식을 지원합니다. 참고로 이 문서에 LiteLLM이 이름으로 언급되지는 않습니다.
+
+환경변수 두 개만 설정하면 됩니다.
+
+bash
+
+export ANTHROPIC_BASE_URL="https://your-litellm-host"   # LiteLLM 프록시 주소
+export ANTHROPIC_AUTH_TOKEN="sk-litellm-..."            # LiteLLM에서 발급한 virtual key
+claude
+같은 값을 ~/.claude/settings.json의 env 블록에 넣어 두어도 됩니다.
+
+알아 두실 점:
+
+Claude가 아닌 모델은 공식 지원 범위 밖입니다. LiteLLM 뒤에 GPT나 Qwen 같은 다른 모델을 연결해도 동작은 할 수 있지만, Anthropic은 이를 지원하지 않는다고 명시합니다. Bedrock이나 Anthropic API의 Claude 모델을 LiteLLM으로 중계하는 구성이 정식 사용 방식입니다.
+과금 주체가 바뀝니다. 게이트웨이 키를 쓰는 동안에는 claude.ai 구독 한도가 적용되지 않습니다. 비용은 LiteLLM이 실제로 호출하는 계정(Anthropic Console이나 Bedrock 등)에 토큰 단위로 청구됩니다.
+ANTHROPIC_BASE_URL만 바꾸고 키를 설정하지 않으면 요청은 게이트웨이를 거치지만, 인증은 여전히 claude.ai 로그인으로 처리됩니다.
+LiteLLM 버전을 자주 올려야 합니다. Claude Code에 새 기능이 추가될 때 게이트웨이가 관련 헤더나 기능을 전달하지 못하면 그 기능이 동작하지 않습니다.
+참고: https://code.claude.com/docs/en/llm-gateway (연결 방법 상세: https://code.claude.com/docs/en/llm-gateway-connect.md)
