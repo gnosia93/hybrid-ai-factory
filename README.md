@@ -289,7 +289,7 @@ sequenceDiagram
 
 ### 3.2 Scale-out: Backend Network (Compute fabric)
 - [GPU 통신 전용 RDMA fabric (InfiniBand/RoCE/EFA)](https://github.com/gnosia93/hybrid-ai-factory/tree/main/manual/rdma-fabric)
-- [SoftRoCE on VPC](https://github.com/gnosia93/hybrid-ai-factory/blob/main/manual/rdma-fabric/soft-roce-on-vpc.md)
+- [Soft-RoCE on VPC](https://github.com/gnosia93/hybrid-ai-factory/blob/main/manual/rdma-fabric/soft-roce-on-vpc.md)
   
 ### 3.3 Storage fabric
 - 데이터셋, 체크포인트 저장. NVMe-oF, 병렬 파일시스템
