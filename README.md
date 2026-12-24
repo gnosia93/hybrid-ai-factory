@@ -282,8 +282,23 @@ sequenceDiagram
 | [manual/agentic](manual/agentic/README.md) | AI Gateway 팀/키 관리, 샌드박스 런타임 확인, 평가 벤치마크 운영, 트러블슈팅 |
 | [manual/slinky](manual/slinky/README.md) | Slinky 설치, Slurm 사용자 사용법, 팀 account 관리, 노드 운영, 트러블슈팅 |
 
-## 3. AI Backend Network 
+## 3. AI 클러스터 네트워크 구성
 
-* [RDMA fabric (IB/RoCE/EFA)](https://github.com/gnosia93/hybrid-ai-factory/tree/main/manual/rdma-fabric)
-* NVLink fabric
-* Storage fabric
+### 3.1 Scale-up: NVLink fabric
+- 서버(랙) 안 GPU 간 연결. NVSwitch, Fabric Manager
+
+### 3.2 Scale-out: Backend Network (Compute fabric)
+- [GPU 통신 전용 RDMA fabric (InfiniBand/RoCE/EFA)](https://github.com/gnosia93/hybrid-ai-factory/tree/main/manual/rdma-fabric)
+
+### 3.3 Storage fabric
+- 데이터셋, 체크포인트 저장. NVMe-oF, 병렬 파일시스템
+- 구성에 따라 Backend나 Frontend 망과 합쳐 쓰기도 함
+
+### 3.4 Frontend Network
+- 서비스, K8s, 사용자 트래픽 (일반 이더넷 DC fabric)
+
+### 3.5 Management Network (OOB)
+- BMC/IPMI 같은 장비 관리용
+
+
+
