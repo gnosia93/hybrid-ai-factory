@@ -282,6 +282,7 @@ sequenceDiagram
 | [manual/agentic](manual/agentic/README.md) | AI Gateway 팀/키 관리, 샌드박스 런타임 확인, 평가 벤치마크 운영, 트러블슈팅 |
 | [manual/slinky](manual/slinky/README.md) | Slinky 설치, Slurm 사용자 사용법, 팀 account 관리, 노드 운영, 트러블슈팅 |
 
-## 3. fabric 
+## 3. AI Backend Network 
 
+* [AI Backend Network(RDMA Fabric) 정리]()
 
